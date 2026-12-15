@@ -220,7 +220,7 @@ export async function completarDireccion(orderId: number, notas: string): Promis
  * base (pg_net) Photon y Nominatim responden. La respuesta llega después: 'pendiente' = se reintenta en la próxima corrida
  * (la base reintenta cada 50 min, hasta 4 veces). Un error de la base también cuenta como pendiente (no gasta el intento).
  */
-export type ResultadoPin = { estado: "ok"; ciudad: string; depto: string | null } | { estado: "pendiente" } | { estado: "fallo"; detalle: string };
+export type ResultadoPin = { estado: "ok"; ciudad: string; depto: string | null; alternativas: string[] } | { estado: "pendiente" } | { estado: "fallo"; detalle: string };
 export async function ciudadDePin(lat: number, lng: number): Promise<ResultadoPin> {
   const { data, error } = await db().rpc("pin_ciudad", { p_lat: lat, p_lng: lng });
   if (error) { console.warn("pin_ciudad:", error.message); return { estado: "pendiente" }; }
@@ -232,7 +232,9 @@ export function interpretarPin(data: unknown): ResultadoPin {
   const o = (data ?? {}) as Obj;
   const limpio = (x: unknown) => (typeof x === "string" ? x.trim() : "");
   const ciudad = limpio(o.ciudad);
-  if (o.estado === "ok" && ciudad) return { estado: "ok", ciudad, depto: limpio(o.depto) || null };
+  // 15-12 (#1377): alternativas = otros nombres que dieron los servicios (ej. Photon: city = barrio, district = municipio).
+  const alternativas = Array.isArray(o.alternativas) ? (o.alternativas as unknown[]).map(limpio).filter((x) => x && x !== ciudad) : [];
+  if (o.estado === "ok" && ciudad) return { estado: "ok", ciudad, depto: limpio(o.depto) || null, alternativas };
   if (o.estado === "pendiente") return { estado: "pendiente" };
   if (o.estado === "fuera") return { estado: "fallo", detalle: "el pin no está en Paraguay" };
   if (o.estado === "fallo") return { estado: "fallo", detalle: `sin ciudad después de ${Number(o.intentos) || 0} intentos (${limpio(o.detalle).replace(/;$/, "") || "sin detalle"})` };
@@ -260,6 +262,18 @@ async function ciudadDeTabla(ciudad: string): Promise<string | null> {
 }
 
 /**
+ * 15-12 (#1377, pin en Asunción que quedó "Ycuá Satí"): nombre de la tabla para un pin. Prueba la ciudad y después cada
+ * alternativa (municipio, departamento) y usa la primera que algún courier tenga; null si ninguna está en la tabla.
+ */
+async function ciudadDeTablaPin(lugar: { ciudad: string; alternativas: string[] }): Promise<string | null> {
+  for (const c of [lugar.ciudad, ...lugar.alternativas]) {
+    const canon = await ciudadDeTabla(c);
+    if (canon) return canon;
+  }
+  return null;
+}
+
+/**
  * 05-11: compara la ciudad escrita con la del pin (una vez por pedido, candado auto_corroborar_ciudad_pin). Si hay que
  * corregir: Shipping City (y departamento) en Shopify, etiqueta CIUDAD_POR_PIN y una línea en la nota del pedido.
  */
@@ -269,7 +283,7 @@ async function corroborarCiudadPin(orderId: number, p: Pick<PedidoAbierto, "dire
   const res = await ciudadDePin(c.lat, c.lng);
   if (res.estado === "pendiente") return PIN_PENDIENTE;
   const lugar = res.estado === "ok" ? res : null;
-  const [canonEscrita, canonPin] = await Promise.all([ciudadDeTabla(p.ciudad), lugar ? ciudadDeTabla(lugar.ciudad) : Promise.resolve(null)]);
+  const [canonEscrita, canonPin] = await Promise.all([ciudadDeTabla(p.ciudad), lugar ? ciudadDeTablaPin(lugar) : Promise.resolve(null)]);
   const d = decidirCiudadPin({ escrita: p.ciudad, pin: lugar?.ciudad ?? null, canonEscrita, canonPin });
   if (!d.cambiar) return null;
   const { data: ped } = await db().from("shopify_pedidos").select("raw").eq("shopify_order_id", orderId).maybeSingle();
@@ -290,9 +304,11 @@ async function cargarCiudadDePin(orderId: number, p: Pick<PedidoAbierto, "direcc
   if (res.estado === "pendiente") return PIN_PENDIENTE;
   if (res.estado === "fallo") return `no se pudo leer la ciudad del pin: ${res.detalle}`;
   const lugar = res;
+  // 15-12: el nombre de la tabla si la ciudad o una alternativa lo tiene (nunca el barrio si el municipio está en la tabla).
+  const ciudad = (await ciudadDeTablaPin(lugar)) ?? lugar.ciudad;
   const r = await gql<{ orderUpdate: { userErrors: Array<{ message: string }> } }>(
     `mutation($i: OrderInput!) { orderUpdate(input: $i) { userErrors { message } } }`,
-    { i: { id: `gid://shopify/Order/${orderId}`, shippingAddress: { city: lugar.ciudad, ...(lugar.depto ? { province: lugar.depto } : {}) } } },
+    { i: { id: `gid://shopify/Order/${orderId}`, shippingAddress: { city: ciudad, ...(lugar.depto ? { province: lugar.depto } : {}) } } },
   );
   return errores(r.orderUpdate.userErrors);
 }
