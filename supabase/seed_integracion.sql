@@ -9,9 +9,9 @@ insert into public.config_wa (clave, valor) values
   ('transcripcion',
    '{"proveedor": "elevenlabs_scribe_v2", "usd_por_hora": 0.27, "con_palabras_clave": true}'::jsonb),
   -- Auditoría diaria (functions/auditoria-diaria/logica.ts lee auditoria.url_bandeja y le agrega ?c=<id>).
-  -- La app usa HashRouter con base /facial-wellness-os/ → la ruta de la bandeja va después del #.
+  -- La app usa HashRouter en https://os.voltraparaguay.com/ (base /) → la ruta de la bandeja va después del #.
   ('auditoria',
-   '{"url_bandeja": "https://divapyweb-toto.github.io/facial-wellness-os/#/bandeja"}'::jsonb),
+   '{"url_bandeja": "https://os.voltraparaguay.com/#/bandeja"}'::jsonb),
   -- Respuestas a los botones de las plantillas voltra_mk_* (baja de ofertas / más adelante).
   ('textos_marketing',
    '{"baja_confirmada": "Listo, no te vamos a mandar más ofertas. Si necesitás algo de tu pedido, escribinos por acá.", "mas_adelante": "Dale, sin problema. Cuando quieras, escribinos por acá."}'::jsonb)
@@ -23,7 +23,7 @@ update public.config_wa
  where clave = 'transcripcion';
 
 update public.config_wa
-   set valor = '{"url_bandeja": "https://divapyweb-toto.github.io/facial-wellness-os/#/bandeja"}'::jsonb || valor
+   set valor = '{"url_bandeja": "https://os.voltraparaguay.com/#/bandeja"}'::jsonb || valor
  where clave = 'auditoria';
 
 update public.config_wa

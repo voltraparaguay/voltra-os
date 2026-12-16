@@ -48,7 +48,7 @@ export interface PedidoCliente {
 }
 
 export interface CfgAuditoria {
-  /** Ej. "https://<usuario>.github.io/fw-os/#/bandeja". Sin esto el aviso trae el id de la conversación. */
+  /** Ej. "https://os.voltraparaguay.com/#/bandeja". Sin esto el aviso trae el id de la conversación. */
   url_bandeja: string | null;
   /** Modelo del lote (Batch API). */
   modelo: string;

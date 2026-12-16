@@ -62,7 +62,7 @@ Si algo de arriba contradice esto, manda esto.
 | Plantillas | `crear-plantillas-wa.mjs`: MARKETING solo para `voltra_mk_*` (y esas tienen que ser MARKETING); el resto UTILITY. 11 válidas. `procesar-envios` conoce las 11. |
 | Horario de marketing | **8 a 21** (`config_wa.horario_marketing`), según el plan del 6-oct, que es más nuevo que el documento de mensajes (decía 8 a 20 en "topes"). Los avisos de envío siguen 8 a 20 (`horario_avisos_envio`). |
 | Transcripción | Costo con `config_wa.transcripcion.usd_por_hora` (0,27 = Scribe v2 con palabras clave); si falta, el valor del código. |
-| Bandeja | `config_wa.auditoria.url_bandeja` = `https://divapyweb-toto.github.io/facial-wellness-os/#/bandeja` (HashRouter); la auditoría agrega `?c=<id>` y la Bandeja abre esa conversación. |
+| Bandeja | `config_wa.auditoria.url_bandeja` = `https://os.voltraparaguay.com/#/bandeja` (HashRouter); la auditoría agrega `?c=<id>` y la Bandeja abre esa conversación. |
 | Semillas nuevas | `seed_integracion.sql`: `transcripcion`, `auditoria.url_bandeja`, `textos_marketing` (merge sin pisar). |
 
 ### Falta confirmar

@@ -143,7 +143,7 @@ test('seed_integracion.sql trae las claves del contrato y el link de la bandeja 
   const f = jsonDeSemilla('seed_integracion.sql');
   assert.deepEqual(Object.keys(f).sort(), ['auditoria', 'textos_marketing', 'transcripcion']);
   assert.deepEqual(f.transcripcion, { proveedor: 'elevenlabs_scribe_v2', usd_por_hora: 0.27, con_palabras_clave: true });
-  assert.equal(f.auditoria.url_bandeja, 'https://divapyweb-toto.github.io/facial-wellness-os/#/bandeja');
+  assert.equal(f.auditoria.url_bandeja, 'https://os.voltraparaguay.com/#/bandeja');
   assert.deepEqual(Object.keys(f.textos_marketing).sort(), ['baja_confirmada', 'mas_adelante']);
 });
 

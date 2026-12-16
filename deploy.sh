@@ -20,9 +20,10 @@ git add -f index.html assets/
 git add -f _index.html vite.config.js deploy.sh src/ 2>/dev/null || true
 [ -f apple-touch-icon.png ] && git add -f apple-touch-icon.png
 [ -f favicon.png ] && git add -f favicon.png
+[ -f CNAME ] && git add -f CNAME
 
 git diff --staged --quiet && echo "⚠️ Sin cambios" || git commit -m "$MSG"
 git push origin main --force-with-lease 2>/dev/null || git push origin main --force
 
 echo "✅ $MSG"
-echo "🌐 https://divapyweb-toto.github.io/facial-wellness-os/"
+echo "🌐 https://os.voltraparaguay.com/"

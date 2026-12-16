@@ -13,7 +13,7 @@ export default defineConfig({
   define: {
     __BUILD_ID__: JSON.stringify(BUILD_ID),
   },
-  base: '/facial-wellness-os/',
+  base: '/',
   build: {
     outDir: 'dist',
     emptyOutDir: true,
