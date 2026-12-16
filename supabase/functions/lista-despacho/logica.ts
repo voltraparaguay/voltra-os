@@ -60,6 +60,8 @@ export interface PedidoLista {
   direccionOk?: boolean;
   /** 16-11: motor activo que no respondió: el courier es el de la lista de respaldo y la lista avisa "revisar courier". */
   motorSinRespuesta?: boolean;
+  /** 16-12 (#1342): el cliente mandó comprobante y nadie lo verificó en 24 h (etiqueta COMPROBANTE_SIN_VERIFICAR). */
+  comprobanteSinVerificar?: boolean;
 }
 export interface NoDespachar { p: PedidoLista; motivo: string; clave: string; quien: string }
 export interface ListaDespacho { porCourier: Map<string, PedidoLista[]>; retiros: PedidoLista[]; noDespachar: NoDespachar[]; sinConfirmar: number }
@@ -165,6 +167,7 @@ function aPedido(f: PedidoShopify, venta: VentaDespacho | undefined, ciudadElegi
     totalDistinto: tiene(tags, "total_distinto") ? (lineaDe(nota, /^\s*total distinto\s*:\s*/i) ?? "revisar el total") : null,
     sinPin: tiene(tags, "sin_pin"), courier, armado, creado_en: f.creado_en, tags,
     ...(motorSinRespuesta ? { motorSinRespuesta: true } : {}),
+    ...(tiene(tags, "comprobante_sin_verificar") && !pagado ? { comprobanteSinVerificar: true } : {}),
   };
 }
 
@@ -272,6 +275,7 @@ const diaCorto = (iso: string) => { const d = new Date(new Date(iso).getTime() -
 function bloque(p: PedidoLista, hoyISO: string): string {
   const l = [`<b>${escaparHtml(p.nombre)}</b> · ${escaparHtml(p.ciudad || "sin ciudad")} · ${p.lineas.map(producto).join(" + ")}`];
   l.push(p.pagado ? "💳 PAGADO · cobrar 0 · courier libre" : `Cobrar ${gs(p.total)}`);
+  if (p.comprobanteSinVerificar) l.push("⚠️ ¿cobrar 0? El cliente mandó comprobante y nadie lo verificó: mirá el banco antes de despachar (si entró, tocá Recibido en su aviso)");
   for (const a of p.armado) l.push(`<b>${escaparHtml(a)}</b>`);
   const extra: string[] = [];
   if (p.prioridad) extra.push("⚡ prioridad");

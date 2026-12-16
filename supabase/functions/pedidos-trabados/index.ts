@@ -16,6 +16,8 @@ import { alertaPlazoPap } from "./plazo_pap_io.ts";
 import { casosParaCourier, sembrarYaAvisados } from "./casos_courier_envio_io.ts";
 import { alertaPagadosConCobro } from "./pagados_con_cobro_io.ts";
 import { alertaMontoGuia } from "./monto_guia_io.ts";
+import { alertaComprobanteSinVerificar } from "./comprobante_sin_verificar_io.ts";
+import { alertaTareasMac } from "./tareas_mac_io.ts";
 
 type AccionManual = { pedido: string; quitar_etiqueta?: string; agregar_etiqueta?: string; cancelar?: boolean; preparar?: boolean };
 
@@ -72,7 +74,11 @@ async function automatico(simular: boolean) {
   const pagadosCobro = await alertaPagadosConCobro(ahora, simular).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
   // 02-12: guía en camino con un monto distinto del pedido → aviso "monto_corregido" al courier (monto_guia.ts).
   const montoGuia = await alertaMontoGuia(ahora, simular).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
-  return { revisados: pedidos.length, acciones: hechos, aviso_ruta_pap: ruta, plantilla_reprogramar: plantilla, cancelaciones, que_nada_quede_parado: actuar, plazo_pap: plazoPap, casos_courier: casos, pagados_con_cobro: pagadosCobro, monto_guia: montoGuia };
+  // 16-12: comprobante avisado sin "Recibido" a las 24 h → etiqueta COMPROBANTE_SIN_VERIFICAR + re-aviso (comprobante_sin_verificar.ts).
+  const comprobantes = await alertaComprobanteSinVerificar(ahora, simular).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+  // 16-12: parte y control de la noche (Mac) sin latido a la hora límite → Telegram (tareas_mac.ts).
+  const tareasMac = await alertaTareasMac(ahora, simular).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+  return { revisados: pedidos.length, acciones: hechos, aviso_ruta_pap: ruta, plantilla_reprogramar: plantilla, cancelaciones, que_nada_quede_parado: actuar, plazo_pap: plazoPap, casos_courier: casos, pagados_con_cobro: pagadosCobro, monto_guia: montoGuia, comprobante_sin_verificar: comprobantes, tareas_mac: tareasMac };
 }
 
 async function manual(acciones: AccionManual[]) {

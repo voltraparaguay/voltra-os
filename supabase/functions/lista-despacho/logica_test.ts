@@ -240,3 +240,18 @@ Deno.test("10-12: CIUDAD_SIN_TARIFA → 'Ciudad sin tarifa' a cargo de Enrique; 
   const l2 = armarLista([ped(80, "CONFIRMADO, CIUDAD_SIN_TARIFA", [["Raspador", 1]], {}, null, "Pueblo Inventado")], [], new Set(), AHORA, con);
   assertEquals(l2.porCourier.get("pap")?.map((p) => p.nombre), ["#80"]);
 });
+
+Deno.test("16-12: COMPROBANTE_SIN_VERIFICAR marca '¿cobrar 0?' solo si el pedido no figura pagado", () => {
+  const l = armarLista([
+    ped(41, "CONFIRMADO, COMPROBANTE_SIN_VERIFICAR", [["Raspador de Lengua: aliento más limpio", 1]]),
+    ped(42, "CONFIRMADO, COMPROBANTE_SIN_VERIFICAR, PAGADO", [["Raspador de Lengua: aliento más limpio", 1]]),
+    ped(43, "CONFIRMADO", [["Raspador de Lengua: aliento más limpio", 1]]),
+  ], [], new Set(), AHORA);
+  const todos = new Map([...l.porCourier.values()].flat().map((p) => [p.nombre, p]));
+  assertEquals(todos.get("#41")?.comprobanteSinVerificar, true);
+  assertEquals(todos.get("#42")?.comprobanteSinVerificar, undefined);
+  assertEquals(todos.get("#43")?.comprobanteSinVerificar, undefined);
+  const t = textoLista(l, AHORA) ?? "";
+  assert(t.includes("¿cobrar 0?"));
+  assertEquals(t.split("¿cobrar 0?").length - 1, 1);
+});
