@@ -229,3 +229,22 @@ Deno.test("04-12 regalo_ab: configDesdeFilas lee config_wa.pago_anticipado.regal
   assertEquals(c.regaloAB, { activo: true, desde: "2026-12-09", texto: "🎁 regalo", stockMin: 50 });
   assertEquals(configDesdeFilas([]).regaloAB.activo, false);
 });
+
+Deno.test("16-12 (#1342): comprobante sin resolver → los avisos de entrega no dicen monto; ventana cerrada, no salen; pagado manda lo de pagado", () => {
+  for (const tag of ["COMPROBANTE_SIN_VERIFICAR", "PAGO_ANTICIPADO_COMPROBANTE"]) {
+    const pend = { tags: ["CONFIRMADO", "OFERTA_PAGO_ANTICIPADO", tag] };
+    const e = prio({ plantilla: "voltra_entrega_proxima", variables: { nombre: "Ana", total: "158.000" }, clave_unica: "courier:1001:EN_RUTA" });
+    const d = decidir(e, ctx(pend, { ultimaEntrada: ABIERTA }), cfg(), AHORA, horario);
+    assert(d.accion === "botones", tag);
+    assertEquals(d.texto, "Hola Ana, tu pedido de Voltra ya está por llegar.\nEstamos verificando tu transferencia ✅ Tené el teléfono a mano para cuando te llame el repartidor.");
+    assertFalse(d.texto.includes("158"));
+    assertEquals(decidir(e, ctx(pend), cfg(), AHORA, horario), { accion: "cancelar", motivo: "comprobante_sin_resolver_sin_ventana" });
+    // Ya resuelto con Recibido (PAGADO): manda el texto de pagado.
+    const pag = decidir(e, ctx({ tags: [...pend.tags, "PAGADO"] }, { ultimaEntrada: ABIERTA }), cfg(), AHORA, horario);
+    assert(pag.accion === "botones" && pag.texto.includes("Ya está pagado"));
+  }
+  const ya = prio({ plantilla: "voltra_pedido_despachado", variables: { nombre: "Ana", productos: "2 Raspador", courier: "PaP", plazo: "1 a 3 días hábiles", total: "158.000" }, clave_unica: "courier:1001:despachado" });
+  const d2 = decidir(ya, ctx({ tags: ["CONFIRMADO", "COMPROBANTE_SIN_VERIFICAR"] }, { ultimaEntrada: ABIERTA }), cfg(), AHORA, horario);
+  assert(d2.accion === "botones" || d2.accion === "texto");
+  assertFalse(d2.texto.includes("158"));
+});

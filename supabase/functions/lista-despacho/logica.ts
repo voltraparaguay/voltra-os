@@ -15,7 +15,7 @@ import { cantidadActual, lineasActuales, totalActual } from "../_shared/pedido_a
 import { sugerirTransportadora } from "../_shared/transportadoras.js";
 import { decidirSalida, direccionUtilizable, esCancelado, esConfirmado } from "../_shared/sale_hoy.js";
 
-export interface PedidoShopify { nombre: string | null; estado_envio: string | null; es_borrador: boolean | null; creado_en: string; raw: Record<string, unknown> | null; /** 28-11: para el aviso de "Ver mapa" > 24 h */ confirmado_en?: string | null }
+export interface PedidoShopify { /** 16-12: para los botones del comprobante sin resolver. */ shopify_order_id?: number | string | null; nombre: string | null; estado_envio: string | null; es_borrador: boolean | null; creado_en: string; raw: Record<string, unknown> | null; /** 28-11: para el aviso de "Ver mapa" > 24 h */ confirmado_en?: string | null }
 export interface VentaDespacho { n_referencia: string; transportadora: string | null; despachado_at: string | null }
 
 export const NOTA_ARMADO_KIT = "ARMAR: 1 botella + 1 tiras";
@@ -52,6 +52,7 @@ export function esKit(nombre: string): boolean {
 
 interface Linea { nombre: string; cantidad: number }
 export interface PedidoLista {
+  /** 16-12: shopify_order_id (botones del comprobante sin resolver). */ id?: string;
   nombre: string; ref: string; ciudad: string; /** 05-11: Shipping City de Shopify (el que corrige el pin). */ ciudadEnvio?: string;
   lineas: Linea[]; total: number; pagado: boolean; prioridad: boolean;
   factura: string | null; programado: boolean; reemplaza: string | null; totalDistinto: string | null; sinPin: boolean;
@@ -60,8 +61,6 @@ export interface PedidoLista {
   direccionOk?: boolean;
   /** 16-11: motor activo que no respondió: el courier es el de la lista de respaldo y la lista avisa "revisar courier". */
   motorSinRespuesta?: boolean;
-  /** 16-12 (#1342): el cliente mandó comprobante y nadie lo verificó en 24 h (etiqueta COMPROBANTE_SIN_VERIFICAR). */
-  comprobanteSinVerificar?: boolean;
 }
 export interface NoDespachar { p: PedidoLista; motivo: string; clave: string; quien: string }
 export interface ListaDespacho { porCourier: Map<string, PedidoLista[]>; retiros: PedidoLista[]; noDespachar: NoDespachar[]; sinConfirmar: number }
@@ -160,6 +159,7 @@ function aPedido(f: PedidoShopify, venta: VentaDespacho | undefined, ciudadElegi
     .map((a: Record<string, unknown>) => `${a?.name ?? a?.key ?? ""}: ${a?.value ?? ""}`)].join("\n");
   return {
     direccionOk: direccionUtilizable({ direccion, notas, ciudad }),
+    ...(f.shopify_order_id != null ? { id: String(f.shopify_order_id) } : raw.id != null ? { id: String(raw.id) } : {}),
     nombre: String(raw.name ?? f.nombre ?? ""), ref: refVoltra(String(raw.name ?? f.nombre ?? "")), ciudad, ciudadEnvio, lineas,
     total, pagado, prioridad: tiene(tags, "prioridad") || pagado,
     factura: lineaDe(nota, /^\s*factura\s*:\s*/i) ?? atributo(raw, /facturar/i), programado: tiene(tags, "entrega_programada"),
@@ -167,7 +167,6 @@ function aPedido(f: PedidoShopify, venta: VentaDespacho | undefined, ciudadElegi
     totalDistinto: tiene(tags, "total_distinto") ? (lineaDe(nota, /^\s*total distinto\s*:\s*/i) ?? "revisar el total") : null,
     sinPin: tiene(tags, "sin_pin"), courier, armado, creado_en: f.creado_en, tags,
     ...(motorSinRespuesta ? { motorSinRespuesta: true } : {}),
-    ...(tiene(tags, "comprobante_sin_verificar") && !pagado ? { comprobanteSinVerificar: true } : {}),
   };
 }
 
@@ -223,7 +222,9 @@ export function armarLista(filas: PedidoShopify[], ventas: VentaDespacho[], refs
       retiro: tiene(tags, "retiro_en_casa"),
       confirmado: esConfirmado(tags),
       pagado: p.pagado,
-      comprobante: tiene(tags, "pago_anticipado_comprobante"),
+      // 16-12 (#1342): COMPROBANTE_SIN_VERIFICAR = comprobante del cliente sin "Recibido" ni "No entró", desde el minuto 0
+      // (la pone pedidos-trabados y carga.ts la agrega al leer comprobantes_sin_resolver()). PAGO_ANTICIPADO_COMPROBANTE es la vieja.
+      comprobante: tiene(tags, "pago_anticipado_comprobante") || tiene(tags, "comprobante_sin_verificar"),
       // Enrique 27-10: "si tiene pin o solo tiene calle y ciudad sin pin igual ya se puede despachar". FALTAN_DATOS lo
       // pone pedidos-trabados con esta misma regla (direccionUtilizable); SIN_PIN solo no frena.
       faltanDatos: tiene(tags, "faltan_datos"),
@@ -275,7 +276,6 @@ const diaCorto = (iso: string) => { const d = new Date(new Date(iso).getTime() -
 function bloque(p: PedidoLista, hoyISO: string): string {
   const l = [`<b>${escaparHtml(p.nombre)}</b> · ${escaparHtml(p.ciudad || "sin ciudad")} · ${p.lineas.map(producto).join(" + ")}`];
   l.push(p.pagado ? "💳 PAGADO · cobrar 0 · courier libre" : `Cobrar ${gs(p.total)}`);
-  if (p.comprobanteSinVerificar) l.push("⚠️ ¿cobrar 0? El cliente mandó comprobante y nadie lo verificó: mirá el banco antes de despachar (si entró, tocá Recibido en su aviso)");
   for (const a of p.armado) l.push(`<b>${escaparHtml(a)}</b>`);
   const extra: string[] = [];
   if (p.prioridad) extra.push("⚡ prioridad");
@@ -304,4 +304,15 @@ export function textoLista(lista: ListaDespacho, ahora: Date, prueba = false): s
   if (lista.noDespachar.length) partes.push(`<b>⛔ No despachar (${lista.noDespachar.length})</b>\n${lista.noDespachar.map(({ p, motivo }) => `• <b>${escaparHtml(p.nombre)}</b> · ${escaparHtml(p.ciudad || "sin ciudad")}: ${escaparHtml(motivo)}`).join("\n")}`);
   if (lista.sinConfirmar) partes.push(`<i>${lista.sinConfirmar} sin confirmar todavía (no van).</i>`);
   return partes.join("\n\n");
+}
+
+/** 16-12: texto del mensaje de decisión de un pedido frenado por comprobante sin resolver. */
+export function textoDecisionComprobante(p: PedidoLista): string {
+  return [
+    `⚠️ <b>${escaparHtml(p.nombre)}</b> · COMPROBANTE SIN RESOLVER: verificar pago antes de imprimir.`,
+    `El cliente mandó comprobante y el pedido no figura pagado. Total: Gs ${Math.round(Number(p.total ?? 0)).toLocaleString("es-PY")}.`,
+    "Hoy no sale en la lista. Mirá el banco y elegí:",
+    "• Entró → <b>Recibido</b> (cobrar 0).",
+    "• No entró → <b>No entró · cobrar total</b>.",
+  ].join("\n");
 }

@@ -1,9 +1,9 @@
-// pedidos-trabados · I/O de comprobante_sin_verificar.ts (16-12-2026). Lee los avisos de comprobante que quedaron
-// "avisado" (wa_mensajes, 30 días) y los pedidos con la etiqueta; pone o saca la etiqueta y manda el re-aviso con el
-// comprobante (Storage wa-media) y el botón "Recibido". No toca wa_mensajes ni marca nada pagado.
+// pedidos-trabados · I/O de comprobante_sin_verificar.ts (16-12-2026). Lee comprobantes_sin_resolver() (la base decide
+// qué está sin resolver, desde el minuto 0) y los pedidos que ya tienen la etiqueta; pone o saca la etiqueta y manda el
+// re-aviso con el comprobante (Storage wa-media) y los botones "Recibido" / "No entró · cobrar total". No toca
+// wa_mensajes ni marca nada pagado.
 import { db } from "../_shared/db.ts";
 import { avisar, avisarConArchivo, type OpcionesAviso } from "../_shared/telegram.ts";
-import { pedidoPagado } from "../_shared/pago_anticipado.ts";
 import { etiqueta, tomarCandado } from "./io.ts";
 import {
   accionesComprobante, CLAVE_CFG_COMPROBANTE, claveReaviso, configComprobante, type FilaComprobante, prefijoReaviso,
@@ -12,39 +12,34 @@ import {
 
 type Obj = Record<string, unknown>;
 const txt = (x: unknown) => (typeof x === "string" ? x : x == null ? "" : String(x));
-const ESTADOS_CERRADOS = ["NO_ENTREGADO", "CANCELADO"];
-const ESTADOS_ENTREGADOS = ["ENTREGADO", "RENDIDO"];
+
+export interface SinResolver { shopify_order_id: string; nombre: string; desde: string; storage_path: string | null; mime: string | null }
+
+/** Pedidos con comprobante sin resolver (función de la base; la misma que leen lista-despacho y Despacho). */
+export async function comprobantesSinResolver(): Promise<SinResolver[]> {
+  const { data, error } = await db().rpc("comprobantes_sin_resolver");
+  if (error) throw new Error(`comprobantes_sin_resolver: ${error.message}`);
+  return (data ?? []) as SinResolver[];
+}
 
 export async function leerFilasComprobante(ahora: Date): Promise<FilaComprobante[]> {
   const s = db();
-  const desde = new Date(ahora.getTime() - 30 * 86_400_000).toISOString();
-  const { data: ms, error } = await s.from("wa_mensajes").select("creado_en,contenido")
-    .eq("contenido->aviso_comprobante_resuelto->>estado", "avisado").gte("creado_en", desde).limit(200);
-  if (error) throw new Error(`wa_mensajes: ${error.message}`);
-  // Un pedido puede tener varios comprobantes: vale el primer aviso.
-  const avisos = new Map<string, { en: string; path: string | null; mime: string | null }>();
-  for (const m of (ms ?? []) as Array<{ contenido: Obj }>) {
-    const p = (m.contenido.aviso_comprobante_pendiente ?? {}) as Obj, r = (m.contenido.aviso_comprobante_resuelto ?? {}) as Obj;
-    const id = txt(p.pedido).trim(), en = txt(r.en);
-    if (!/^\d{1,19}$/.test(id) || Number.isNaN(Date.parse(en))) continue;
-    const previo = avisos.get(id);
-    if (previo && Date.parse(previo.en) <= Date.parse(en)) continue;
-    avisos.set(id, { en, path: typeof m.contenido.storage_path === "string" ? m.contenido.storage_path : null, mime: txt(p.mime) || null });
-  }
+  const sin = new Map((await comprobantesSinResolver()).map((x) => [txt(x.shopify_order_id), x]));
   const { data: conTag, error: e2 } = await s.from("shopify_pedidos").select("shopify_order_id").contains("tags", [TAG_COMPROBANTE_SIN_VERIFICAR]);
   if (e2) throw new Error(`shopify_pedidos (etiqueta): ${e2.message}`);
-  const ids = [...new Set([...avisos.keys(), ...((conTag ?? []) as Obj[]).map((x) => txt(x.shopify_order_id))])];
+  const ids = [...new Set([...sin.keys(), ...((conTag ?? []) as Obj[]).map((x) => txt(x.shopify_order_id))])];
   if (!ids.length) return [];
-  const { data: ps, error: e3 } = await s.from("shopify_pedidos")
-    .select("shopify_order_id,nombre,total,tags,estado_envio,raw->>financial_status,raw->>cancelled_at").in("shopify_order_id", ids);
+  const { data: ps, error: e3 } = await s.from("shopify_pedidos").select("shopify_order_id,nombre,total,tags").in("shopify_order_id", ids);
   if (e3) throw new Error(`shopify_pedidos: ${e3.message}`);
-  const { data: pv } = await s.from("pagos_verificados").select("shopify_order_id").in("shopify_order_id", ids);
-  const verificados = new Set(((pv ?? []) as Obj[]).map((x) => txt(x.shopify_order_id)));
   const filas: FilaComprobante[] = [];
   for (const p of (ps ?? []) as Obj[]) {
-    const id = txt(p.shopify_order_id), nombre = txt(p.nombre), av = avisos.get(id) ?? null;
+    const id = txt(p.shopify_order_id), nombre = txt(p.nombre), c = sin.get(id) ?? null;
     const tags = Array.isArray(p.tags) ? (p.tags as string[]) : [];
-    const estado = txt(p.estado_envio).toUpperCase();
+    const base = { orderId: id, nombre: nombre || `#${id}`, total: Number(p.total ?? 0), tieneTag: tags.some((t) => t.toUpperCase() === TAG_COMPROBANTE_SIN_VERIFICAR) };
+    if (!c) {
+      filas.push({ ...base, comprobanteEn: null, resuelto: true, reavisos: 0, reavisadoHoy: false, storagePath: null, mime: null, guia: null });
+      continue;
+    }
     const ref = `VT-${nombre.replace(/\D/g, "")}`;
     const { data: es } = await s.from("entregas").select("transportadora,importe,estado_pap,created_at")
       .eq("tienda", "voltra").eq("n_referencia", ref).order("created_at", { ascending: false }).limit(1);
@@ -52,19 +47,16 @@ export async function leerFilasComprobante(ahora: Date): Promise<FilaComprobante
     const { data: cs } = await s.from("eventos_crudos").select("id_externo").eq("fuente", "shopify").like("id_externo", `${prefijoReaviso(id)}%`);
     const reavisos = (cs ?? []) as Obj[];
     filas.push({
-      orderId: id, nombre: nombre || `#${id}`, avisadoEn: av?.en ?? null, total: Number(p.total ?? 0),
-      pagado: pedidoPagado({ tags, raw: { financial_status: p.financial_status } }) || verificados.has(id),
-      cerrado: !!txt(p.cancelled_at) || ESTADOS_CERRADOS.includes(estado), entregado: ESTADOS_ENTREGADOS.includes(estado),
-      tieneTag: tags.some((t) => t.toUpperCase() === TAG_COMPROBANTE_SIN_VERIFICAR),
-      reavisos: reavisos.length, reavisadoHoy: reavisos.some((c) => txt(c.id_externo) === claveReaviso(id, ahora)),
-      storagePath: av?.path ?? null, mime: av?.mime ?? null,
+      ...base, comprobanteEn: c.desde, resuelto: false,
+      reavisos: reavisos.length, reavisadoHoy: reavisos.some((x) => txt(x.id_externo) === claveReaviso(id, ahora)),
+      storagePath: c.storage_path ?? null, mime: c.mime ?? null,
       guia: e ? { courier: txt(e.transportadora), importe: Number(e.importe ?? 0), estado: txt(e.estado_pap) || null } : null,
     });
   }
   return filas;
 }
 
-const BOTONES = (id: string) => [[{ texto: "Recibido", callback: `pagado:${id}` }]];
+const BOTONES = (id: string) => [[{ texto: "Recibido", callback: `pagado:${id}` }], [{ texto: "No entró · cobrar total", callback: `cobrar_total:${id}` }]];
 
 async function mandarReaviso(f: FilaComprobante, texto: string): Promise<{ ok: boolean; error?: string }> {
   const opts: OpcionesAviso = { tipo: "comprobante_sin_verificar", destino: "enrique", pedido: f.nombre, clave: f.orderId };

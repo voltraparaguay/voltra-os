@@ -287,6 +287,24 @@ export const TEXTOS_AVISO_PAGADO: Record<string, string> = {
   voltra_entrega_proxima: "Hola {nombre}, tu pedido de Voltra ya está por llegar.\nYa está pagado ✅ no pagás nada al recibir. Tené el teléfono a mano para cuando te llame el repartidor.",
 };
 
+/**
+ * 16-12 (#1342, encargo de administración): el cliente mandó comprobante y nadie lo resolvió todavía (etiqueta
+ * COMPROBANTE_SIN_VERIFICAR, o la vieja PAGO_ANTICIPADO_COMPROBANTE). El aviso previo a la entrega no le dice un monto
+ * (el 09 y 10-12 se le dijo "158.000" al cliente de #1342). Mismas reglas que pagado: texto dentro de la ventana de
+ * 24 h; con la ventana cerrada no sale.
+ */
+export const TEXTOS_AVISO_COMPROBANTE: Record<string, string> = {
+  voltra_pedido_despachado: "Hola {nombre}, tu pedido de Voltra ({productos}) ya salió con {courier}.\nTe llega en {plazo}. Estamos verificando tu transferencia ✅",
+  voltra_entrega_hoy: "Hola {nombre}, hoy te llega tu pedido de Voltra.\nEstamos verificando tu transferencia ✅",
+  voltra_entrega_manana: "Hola {nombre}, {dia_entrega} te llega tu pedido de Voltra 📦\nEstamos verificando tu transferencia ✅ El repartidor te contacta antes de salir.",
+  voltra_entrega_proxima: "Hola {nombre}, tu pedido de Voltra ya está por llegar.\nEstamos verificando tu transferencia ✅ Tené el teléfono a mano para cuando te llame el repartidor.",
+};
+export const TAGS_COMPROBANTE_SIN_RESOLVER = ["COMPROBANTE_SIN_VERIFICAR", "PAGO_ANTICIPADO_COMPROBANTE"];
+export function comprobanteSinResolver(p: { tags?: unknown }): boolean {
+  const t = Array.isArray(p.tags) ? p.tags.map((x) => String(x).trim().toUpperCase()) : String(p.tags ?? "").split(",").map((x) => x.trim().toUpperCase());
+  return TAGS_COMPROBANTE_SIN_RESOLVER.some((x) => t.includes(x));
+}
+
 /** 13-10: aviso de "no se pudo entregar" con reintento automático (la v1 voltra_no_entregado ya no se programa). */
 export const AVISOS_REINTENTO = new Set(["voltra_reintento_entrega_v2", "voltra_entrega_reprogramar"]);
 /** 13-10: con el envío en uno de estos estados ya no hay entrega que reintentar. */
@@ -749,6 +767,17 @@ export function decidir(e: Envio, ctx: Contexto, cfg: Config, ahora: Date, horar
   if (AVISOS_PREVIOS_ENTREGA.has(nombre) && ctx.pedido && pedidoPagado(ctx.pedido)) {
     const base = TEXTOS_AVISO_PAGADO[nombre];
     if (!base || !ventanaAbierta(ctx.ultimaEntrada, ahora)) return { accion: "cancelar", motivo: "pedido_pagado_sin_ventana" };
+    const vals: Record<string, string> = Object.fromEntries(def.vars.map((k, i) => [k, p.valores[i]]));
+    const texto = base.replace(/\{(\w+)\}/g, (_, k: string) => vals[k] ?? "");
+    if (def.botones.length && e.shopify_order_id != null) {
+      return { accion: "botones", to, texto, botones: def.botones.map((b) => ({ id: `${b.prefijo}:${e.shopify_order_id}`, titulo: b.titulo })) };
+    }
+    return { accion: "texto", to, texto };
+  }
+  // 16-12 (#1342): comprobante sin resolver → sin monto (TEXTOS_AVISO_COMPROBANTE); ventana cerrada → no sale.
+  if (AVISOS_PREVIOS_ENTREGA.has(nombre) && ctx.pedido && comprobanteSinResolver(ctx.pedido)) {
+    const base = TEXTOS_AVISO_COMPROBANTE[nombre];
+    if (!base || !ventanaAbierta(ctx.ultimaEntrada, ahora)) return { accion: "cancelar", motivo: "comprobante_sin_resolver_sin_ventana" };
     const vals: Record<string, string> = Object.fromEntries(def.vars.map((k, i) => [k, p.valores[i]]));
     const texto = base.replace(/\{(\w+)\}/g, (_, k: string) => vals[k] ?? "");
     if (def.botones.length && e.shopify_order_id != null) {

@@ -68,6 +68,8 @@ export async function cargarListaDespacho(ahora = new Date()): Promise<{ lista: 
     .gte("creado_en", desde).order("creado_en");
   if (error) throw new Error(`shopify_pedidos: ${error.message}`);
   const filas = (data ?? []) as FilaPedido[];
+  // 16-12 (#1342): comprobante del cliente sin resolver, leído AHORA (no espera la corrida de pedidos-trabados).
+  await marcarComprobantesSinResolver(filas);
   const refs = filas.map((f) => `VT-${String(f.nombre ?? "").replace(/^#/, "")}`);
   const [{ data: ventas, error: ev }, { data: ents, error: ee }] = await Promise.all([
     db().from("ventas").select("n_referencia, transportadora, despachado_at").in("n_referencia", refs).is("deleted_at", null),
@@ -84,4 +86,38 @@ export async function cargarListaDespacho(ahora = new Date()): Promise<{ lista: 
   const consultar = ciudadesAConsultar(lista);
   if (consultar.length) lista = armarLista(filas, vs, enCourier, ahora, await coberturas(consultar), motor);
   return { lista, filas };
+}
+
+export const TAG_COMPROBANTE = "COMPROBANTE_SIN_VERIFICAR";
+type LectorSinResolver = () => Promise<Array<{ shopify_order_id: string | number }>>;
+const leerSinResolver: LectorSinResolver = async () => {
+  const { data, error } = await db().rpc("comprobantes_sin_resolver");
+  if (error) throw new Error(error.message);
+  return (data ?? []) as Array<{ shopify_order_id: string }>;
+};
+
+/**
+ * 16-12: a los pedidos que comprobantes_sin_resolver() trae se les agrega en memoria la etiqueta COMPROBANTE_SIN_VERIFICAR
+ * (la base no se toca: la etiqueta real la pone pedidos-trabados). Si la consulta falla, queda lo que diga la etiqueta.
+ * Devuelve los ids marcados.
+ */
+export async function marcarComprobantesSinResolver(filas: FilaPedido[], leer: LectorSinResolver = leerSinResolver): Promise<string[]> {
+  let ids: Set<string>;
+  try {
+    ids = new Set((await leer()).map((x) => String(x.shopify_order_id)));
+  } catch (e) {
+    console.error("lista-despacho: comprobantes_sin_resolver falló (vale solo la etiqueta):", e instanceof Error ? e.message : e);
+    return [];
+  }
+  const marcados: string[] = [];
+  for (const f of filas) {
+    const id = String(f.shopify_order_id);
+    if (!ids.has(id)) continue;
+    const raw = (f.raw ?? {}) as Record<string, unknown>;
+    const t = raw.tags;
+    const lista = Array.isArray(t) ? t.map(String) : String(t ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (!lista.some((x) => x.toUpperCase() === TAG_COMPROBANTE)) f.raw = { ...raw, tags: [...lista, TAG_COMPROBANTE].join(", ") };
+    marcados.push(id);
+  }
+  return marcados;
 }

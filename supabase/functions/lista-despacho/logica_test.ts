@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "@std/assert";
-import { armarLista, ciudadesAConsultar, esKit, NOTA_ARMADO_KIT, textoLista } from "./logica.ts";
+import { armarLista, ciudadesAConsultar, esKit, NOTA_ARMADO_KIT, textoLista, textoDecisionComprobante } from "./logica.ts";
 import { NOTA_ARMADO_JAWFLEX } from "../_shared/telegram_formato.ts";
 
 const AHORA = new Date("2026-10-27T15:30:00Z");
@@ -78,7 +78,7 @@ Deno.test("No despachar con el motivo: faltan datos, comprobante sin verificar, 
   ], [], new Set());
   assertEquals(l.noDespachar.map((x) => x.p.nombre), ["#30", "#31", "#32"]);
   const t = textoLista(l, AHORA)!;
-  assert(t.includes("No despachar (3)") && t.includes("sin pin ni calle o zona con ciudad") && t.includes("verificá el pago") && t.includes("espera el pago anticipado"));
+  assert(t.includes("No despachar (3)") && t.includes("sin pin ni calle o zona con ciudad") && t.includes("COMPROBANTE SIN RESOLVER: verificar pago antes de imprimir") && t.includes("espera el pago anticipado"));
 });
 
 Deno.test("sin nada para despachar no hay mensaje; prueba marca el texto", () => {
@@ -241,17 +241,25 @@ Deno.test("10-12: CIUDAD_SIN_TARIFA → 'Ciudad sin tarifa' a cargo de Enrique; 
   assertEquals(l2.porCourier.get("pap")?.map((p) => p.nombre), ["#80"]);
 });
 
-Deno.test("16-12: COMPROBANTE_SIN_VERIFICAR marca '¿cobrar 0?' solo si el pedido no figura pagado", () => {
+Deno.test("16-12: comprobante sin resolver (etiqueta nueva o vieja) → no despachar con el aviso; pagado → sale", () => {
   const l = armarLista([
     ped(41, "CONFIRMADO, COMPROBANTE_SIN_VERIFICAR", [["Raspador de Lengua: aliento más limpio", 1]]),
     ped(42, "CONFIRMADO, COMPROBANTE_SIN_VERIFICAR, PAGADO", [["Raspador de Lengua: aliento más limpio", 1]]),
     ped(43, "CONFIRMADO", [["Raspador de Lengua: aliento más limpio", 1]]),
+    ped(44, "CONFIRMADO, PAGO_ANTICIPADO_COMPROBANTE", [["Raspador de Lengua: aliento más limpio", 1]]),
   ], [], new Set(), AHORA);
-  const todos = new Map([...l.porCourier.values()].flat().map((p) => [p.nombre, p]));
-  assertEquals(todos.get("#41")?.comprobanteSinVerificar, true);
-  assertEquals(todos.get("#42")?.comprobanteSinVerificar, undefined);
-  assertEquals(todos.get("#43")?.comprobanteSinVerificar, undefined);
+  assertEquals(l.noDespachar.map((x) => [x.p.nombre, x.clave]), [["#41", "comprobante"], ["#44", "comprobante"]]);
+  const salen = [...l.porCourier.values()].flat().map((p) => p.nombre).sort();
+  assertEquals(salen, ["#42", "#43"]);
   const t = textoLista(l, AHORA) ?? "";
-  assert(t.includes("¿cobrar 0?"));
-  assertEquals(t.split("¿cobrar 0?").length - 1, 1);
+  assert(t.includes("#41</b> · Asunción: ⚠️ COMPROBANTE SIN RESOLVER: verificar pago antes de imprimir (Recibido = cobrar 0 · No entró = cobrar total) · resuelve Enrique"));
+});
+
+Deno.test("16-12: mensaje de decisión del comprobante sin resolver (sin elegir solo)", () => {
+  const l = armarLista([{ ...ped(45, "CONFIRMADO, COMPROBANTE_SIN_VERIFICAR", [["Raspador de Lengua: aliento más limpio", 1]]), shopify_order_id: 9000000000045 }], [], new Set(), AHORA);
+  const p = l.noDespachar[0].p;
+  assertEquals(p.id, "9000000000045");
+  const t = textoDecisionComprobante(p);
+  assert(t.includes("#45</b> · COMPROBANTE SIN RESOLVER: verificar pago antes de imprimir"));
+  assert(t.includes("Recibido</b> (cobrar 0)") && t.includes("No entró · cobrar total"));
 });

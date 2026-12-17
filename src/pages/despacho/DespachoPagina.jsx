@@ -25,6 +25,7 @@ import { construirHistorialCiudades, evaluarCiudad } from '../../lib/riesgoCiuda
 import { useToast } from '../../lib/toast'
 import { prepararEnShopify } from '../../lib/prepararShopify'
 import { esPrioridad, ordenarGuias, ordenarPorPrioridad, pagadoPorTags, tienePrioridad } from './prioridad'
+import { idsComprobantesSinResolver, marcarFilasComprobante, tieneComprobanteSinResolver } from '../../lib/comprobanteSinResolver'
 import { asegurarTarifasCourier, sugerirCourier } from '../../lib/tarifasCourier'
 import { elegirCiudad } from '../../lib/ciudadPedido'
 // 29-10 (Enrique: "si no da para despachar es mejor que no se muestre"): la regla "sale hoy / no sale hoy" es UNA sola,
@@ -205,9 +206,10 @@ function mapearGrupoAPedidos(grupoRows) {
     || tagsTxt.includes('credito')
   // 12-10: pagó por adelantado con prioridad → sale primero en la lista y en la cabecera / guías.
   const prioridad = tienePrioridad(primero('Tags'))
-  const comprobanteSinVerificar = !pagadoShopify && tagsTxt.includes('pago_anticipado_comprobante')
+  // 16-12 (#1342): también COMPROBANTE_SIN_VERIFICAR (pedidos-trabados o comprobantes_sin_resolver() al traer los pedidos).
+  const comprobanteSinVerificar = !pagadoShopify && tieneComprobanteSinResolver(tagsTxt)
   const cfg = estado === 'confirmado' && comprobanteSinVerificar
-    ? { ...ESTADO_CONFIG.pending, label: '💳 Mandó comprobante: verificá el pago en el banco antes de despachar', color: 'var(--purple)' }
+    ? { ...ESTADO_CONFIG.pending, label: '⚠️ COMPROBANTE SIN RESOLVER: verificar pago antes de imprimir (Recibido = cobrar 0 · No entró = cobrar total, en Telegram)', color: 'var(--purple)' }
     : estado === 'pending' && tagsTxt.includes('retiro_en_casa')
     ? { ...ESTADO_CONFIG.pending, label: '🏠 Retira en persona — no despachar', color: 'var(--purple)' }
     : estado === 'pending' && tagsTxt.includes('faltan_datos')
@@ -1300,6 +1302,8 @@ function clasificarVentasPendientes(ventas, filasShopify) {
       confirmado: true, pagado, faltanDatos: tags.includes('faltan_datos'),
       courier: tags.includes('sin_cobertura') && !pagado ? null : (v.transportadora || 'pap'), sinCoberturaTag: tags.includes('sin_cobertura'),
       pagoRequeridoTag: tags.includes('pago_anticipado_requerido'),
+      // 16-12 (#1342): comprobante del cliente sin resolver → no sale hasta que Enrique decida.
+      comprobante: tieneComprobanteSinResolver(tags),
     })
     // 16-11: la marca viaja con la venta (solo en memoria; la base no se toca) para que ventaAPedido ponga ₲0.
     // 04-12: regalo por etiqueta (REGALO_INHALADOR): la guía y la planilla lo muestran.
@@ -1316,8 +1320,9 @@ async function separarVentasPorShopify(ventas) {
   const nombres = [...new Set((ventas || []).filter(v => /^VT-\d+$/i.test(String(v.n_referencia || ''))).map(v => `#${String(v.n_referencia).replace(/^VT-/i, '')}`))]
   if (!nombres.length) return { sale: ventas || [], noSale: [] }
   try {
-    const { data, error } = await supabase.from('shopify_pedidos').select('nombre, tags, cancelado:raw->>cancelled_at, fin:raw->>financial_status').in('nombre', nombres).eq('es_borrador', false)
+    const { data, error } = await supabase.from('shopify_pedidos').select('shopify_order_id, nombre, tags, cancelado:raw->>cancelled_at, fin:raw->>financial_status').in('nombre', nombres).eq('es_borrador', false)
     if (error) throw error
+    marcarFilasComprobante(data || [], await idsComprobantesSinResolver(supabase))
     return clasificarVentasPendientes(ventas, data || [])
   } catch (e) {
     console.warn('Despacho: no se pudo cruzar Ventas con Shopify (se muestran todas):', e?.message || e)
@@ -2264,6 +2269,8 @@ export default function DespachoPagina() {
         .from('shopify_pedidos').select('shopify_order_id, nombre, es_borrador, raw, estado_envio, entregado_en')
         .gte('creado_en', desde), { columnaOrden: 'shopify_order_id' })
       if (error) throw error
+      // 16-12 (#1342): comprobante sin resolver leído AHORA (no espera la etiqueta de pedidos-trabados).
+      marcarFilasComprobante(filas || [], await idsComprobantesSinResolver(supabase))
       // 12-10: estado del envío por referencia (retiro en persona ya entregado).
       const envioPorRef = new Map((filas || []).map(f => [refVoltra(f.raw?.name || f.nombre), f]))
 

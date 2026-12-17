@@ -32,6 +32,7 @@ import { avisoParaCourier, datosCourierDesdeRaw, textoParaCourier } from "../_sh
 import { avisarPorCourier, type CanalCourier, claveAvisoCourier } from "../_shared/aviso_courier_wa.ts";
 import { corteRegalo, evaluarRegaloPago, TAG_PAGADO, TAG_PRIORIDAD, TAG_REGALO_INHALADOR, textoHastaRegalo } from "../_shared/pago_anticipado.ts";
 import { decidirMejora, type DepsDecision, type ResultadoDecision } from "../mejora-mensual/aprobacion.ts";
+import { procesarCobrarTotal, RE_COBRAR_TOTAL, type ResultadoCobrarTotal } from "./cobrar_total.ts";
 
 // AccionTelegram (en _shared) cubre los botones genéricos; "pagado" y "es_este" son propios de este webhook.
 export type AccionCallback = AccionTelegram | "pagado" | "es_este";
@@ -156,7 +157,8 @@ export type Resultado =
   | { tipo: "ya_hecho"; accion: AccionCallback; id: number }
   | { tipo: "hecho"; accion: AccionCallback; id: number; notas: string[] }
   | { tipo: "error"; accion: AccionCallback; id: number; error: string }
-  | { tipo: "mejora"; data: string; resultado: ResultadoDecision["tipo"]; error?: string };
+  | { tipo: "mejora"; data: string; resultado: ResultadoDecision["tipo"]; error?: string }
+  | ResultadoCobrarTotal;
 
 const VENTANA_MS = 24 * 60 * 60 * 1000;
 
@@ -343,6 +345,8 @@ export async function procesarCallback(update: TgUpdate, deps: Dependencias): Pr
   const idEvento = idEventoDe(update);
 
   if (deps.mejora && /^mej_[a-z]+:/.test(cq.data ?? "")) return procesarMejora(cq, idEvento, deps, deps.mejora);
+  // 16-12: "No entró · cobrar total" del comprobante sin resolver (cobrar_total.ts).
+  if (RE_COBRAR_TOTAL.test(cq.data ?? "")) return procesarCobrarTotal(cq, idEvento, deps);
 
   const cb = parsearCallback(cq.data);
   if (!cb) {

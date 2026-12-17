@@ -90,7 +90,8 @@ export function ciudadSinDepartamento(t) {
 /** Motivo (pocas palabras) + quién lo resuelve + qué pasa, para la sección "No sale hoy". */
 export const MOTIVOS = {
   sin_confirmar: { motivo: 'Sin confirmar', quien: 'bot', detalle: 'en el flujo de confirmación; si no responde se cancela solo' },
-  comprobante: { motivo: 'Comprobante', quien: 'Enrique', detalle: 'mandó comprobante: verificá el pago antes de despachar' },
+  // 16-12 (#1342): texto pedido por administración. Lo resuelve Enrique con los botones del aviso (no se elige solo).
+  comprobante: { motivo: '⚠️ COMPROBANTE SIN RESOLVER', quien: 'Enrique', detalle: 'verificar pago antes de imprimir (Recibido = cobrar 0 · No entró = cobrar total)' },
   faltan_datos: { motivo: 'Faltan datos', quien: 'bot', detalle: 'falta la dirección: sin pin ni calle o zona con ciudad (se le pide al cliente)' },
   ciudad: { motivo: 'Faltan datos', quien: 'sistema', detalle: 'ciudad no reconocida: se busca por el pin o se le pide al cliente' },
   // 10-12 (#1325 Cerrito, #1346 Emboscada): el cliente dio pin y ciudad, pero ningún courier tiene esa ciudad en la tabla.

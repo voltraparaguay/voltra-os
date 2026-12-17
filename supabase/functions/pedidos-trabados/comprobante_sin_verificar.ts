@@ -1,12 +1,14 @@
-// pedidos-trabados · comprobante "avisado" sin resolver (16-12-2026, búsqueda de mejoras frente 9, caso #1342).
-// Lógica pura; la lectura y los envíos están en comprobante_sin_verificar_io.ts.
+// pedidos-trabados · comprobante del cliente sin resolver (16-12-2026; caso #1342). Lógica pura; I/O en _io.ts.
 // Qué pasó: el cliente mandó el comprobante (02-12), seguimiento-chat avisó UNA vez a Enrique con el botón "Recibido",
 // nadie lo tocó, el pedido siguió sin pagar en el sistema y la guía de PaP salió cobrando el total otra vez.
-// Regla: si el aviso lleva 24 h sin resolver y el pedido sigue sin figurar pagado →
-//   · etiqueta COMPROBANTE_SIN_VERIFICAR en Shopify (la lista de despacho y el parte la muestran: "¿cobrar 0?");
-//   · re-aviso a Enrique con el comprobante y el mismo botón "Recibido" (pagado:<id>), 1 por día, máximo 3, de 8 a 21 h.
-// Nunca marca pagado solo: eso lo confirma Enrique con "Recibido". Cuando el pedido figura pagado (o se cancela / no se
-// entregó), la etiqueta se saca sola en la próxima corrida.
+// Regla (encargo de administración 16-12, "desde el minuto 0"): la base (comprobantes_sin_resolver()) dice qué pedidos
+// tienen un comprobante sin "Recibido" ni "No entró · cobrar total", de cualquier antigüedad. Para cada uno:
+//   · etiqueta COMPROBANTE_SIN_VERIFICAR en Shopify apenas aparece (la lista de despacho y Despacho no lo largan, y el
+//     aviso de "ya está por llegar" no le dice un monto al cliente);
+//   · desde las 24 h, re-aviso a Enrique con el comprobante y los botones "Recibido" (cobrar 0) y "No entró · cobrar
+//     total", 1 por día, máximo 3, de 8 a 21 h.
+// Nunca decide solo: "Recibido" o "No entró" los toca Enrique. Resuelto (pagado, cobrar total, cancelado o entrega
+// terminada) → la etiqueta se saca sola en la próxima corrida.
 // Interruptor: config.alerta_comprobante_sin_verificar (sin fila = prendido; "apagado" o {"activo": false} lo apaga).
 import { escaparHtml } from "../_shared/telegram_formato.ts";
 
@@ -20,13 +22,11 @@ export interface GuiaComprobante { courier: string; importe: number; estado: str
 export interface FilaComprobante {
   orderId: string;
   nombre: string;
-  /** Cuándo salió el primer aviso (aviso_comprobante_resuelto.en); null = el pedido tiene la etiqueta pero ya no hay aviso. */
-  avisadoEn: string | null;
+  /** Cuándo llegó el primer comprobante; null = ya no figura sin resolver (pagado, cobrar total, cancelado, entregado). */
+  comprobanteEn: string | null;
   total: number;
-  pagado: boolean;
-  /** Cancelado en Shopify, o la entrega terminó sin cobro (NO_ENTREGADO / CANCELADO): no hay nada que cobrar ni devolver. */
-  cerrado: boolean;
-  entregado: boolean;
+  /** false = comprobantes_sin_resolver() lo trae hoy. */
+  resuelto: boolean;
   tieneTag: boolean;
   reavisos: number;
   reavisadoHoy: boolean;
@@ -52,12 +52,10 @@ export function configComprobante(valor: unknown): { activo: boolean } {
 }
 
 export function accionesComprobante(f: FilaComprobante, ahora: Date): AccionComprobante[] {
-  if (f.pagado || f.cerrado) return f.tieneTag ? ["quitar_tag"] : [];
-  if (!f.avisadoEn) return []; // etiqueta puesta a mano o aviso fuera de la ventana: se deja como está
-  const t = Date.parse(f.avisadoEn);
-  if (Number.isNaN(t) || ahora.getTime() - t < HORAS_ESPERA * 3_600_000) return [];
-  const a: AccionComprobante[] = [];
-  if (!f.tieneTag) a.push("poner_tag");
+  if (f.resuelto || !f.comprobanteEn) return f.tieneTag ? ["quitar_tag"] : [];
+  const a: AccionComprobante[] = f.tieneTag ? [] : ["poner_tag"]; // minuto 0
+  const t = Date.parse(f.comprobanteEn);
+  if (Number.isNaN(t) || ahora.getTime() - t < HORAS_ESPERA * 3_600_000) return a;
   const h = horaPy(ahora);
   if (!f.reavisadoHoy && f.reavisos < MAX_REAVISOS && h >= HORARIO_REAVISO.desde && h < HORARIO_REAVISO.hasta) a.push("reavisar");
   return a;
@@ -74,16 +72,16 @@ const diaCorto = (iso: string) => { const d = new Date(pyMs(new Date(iso))); ret
 export function textoReaviso(f: FilaComprobante, n: number): string {
   const et = escaparHtml(f.nombre);
   const l = [`💸 <b>${et}</b> · comprobante sin verificar (re-aviso ${n} de ${MAX_REAVISOS}).`];
-  l.push(`El cliente mandó el comprobante${f.avisadoEn ? ` (aviso del ${diaCorto(f.avisadoEn)})` : ""} y el pedido sigue sin pagar en el sistema. Total: ${gs(f.total)}.`);
+  l.push(`El cliente mandó el comprobante${f.comprobanteEn ? ` el ${diaCorto(f.comprobanteEn)}` : ""} y el pedido sigue sin pagar en el sistema. Total: ${gs(f.total)}.`);
   if (f.guia && f.guia.importe > 0) {
     const c = escaparHtml(NOMBRE_COURIER[f.guia.courier] ?? f.guia.courier);
     const est = f.guia.estado ? ` (${escaparHtml(f.guia.estado)})` : "";
-    l.push(f.entregado
-      ? `⚠️ Ya se entregó cobrando ${gs(f.guia.importe)} por ${c}: si la transferencia entró, se cobró dos veces.`
-      : `⚠️ La guía de ${c}${est} va a cobrar ${gs(f.guia.importe)}.`);
+    l.push(`⚠️ La guía de ${c}${est} ya está cargada cobrando ${gs(f.guia.importe)}.`);
+  } else {
+    l.push("Hasta que decidas, el pedido no sale en la lista de despacho.");
   }
   l.push("Mirá en el banco si entró la plata:");
-  l.push("• Entró → tocá <b>Recibido</b> (queda pagado y te llega el texto para el courier: cobrar 0).");
-  l.push("• No entró → no toques nada; el courier cobra como siempre.");
+  l.push("• Entró → tocá <b>Recibido</b> (queda pagado: cobrar 0; si la guía ya está cargada te llega el texto para el courier).");
+  l.push("• No entró → tocá <b>No entró · cobrar total</b> (sale cobrando el total).");
   return l.join("\n");
 }
