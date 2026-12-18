@@ -19,7 +19,7 @@ import { combinar } from '../src/lib/importarPaP.js'
 import { normalizarRef, normalizarTel } from '../src/lib/referencias.js'
 import { calcularMetricasAds } from '../src/lib/metricasAds.js'
 import { sanearEntrega } from '../src/lib/estadosPaP.js'
-import { esArchivoRendicion, parsearFilasRendicion, conciliarRendicion } from '../src/lib/conciliacionRendicion.js'
+import { esArchivoRendicion, parsearFilasRendicion, conciliarRendicion, cobroEfectivoDeRendicion } from '../src/lib/conciliacionRendicion.js'
 import { indexarVentas } from '../src/lib/vinculacion.js'
 
 let fallas = 0
@@ -226,6 +226,25 @@ console.log('\n── la vinculación entiende el monto de un pedido de varias l
   ok(ix.totalPedidoPorVenta.get('a2') === 228000, 'y las dos filas conocen ese total')
   ok(ix.totalPedidoPorVenta.get('b1') === 150000, 'un pedido de una línea sigue valiendo su total')
   ok(ix.grupos.get('7001').ancla.id === 'a1', 'el ancla del pedido es estable (menor id)')
+}
+
+console.log('\n── 18-12: qué cobró PaP en efectivo según el archivo de rendición (doble cobro) ──')
+{
+  // Guías DEMO. Transferencia = PaP no cobró (0); efectivo = lo cobrado; forma rara o efectivo sin monto = sin dato (null).
+  const filas = parsearFilasRendicion([
+    { NroGuia: 'G-DEMO-1', NroGuiaRef: 'VT-9401', Importe: 158000, ' Cobrado ': 158000, FormaPago: 'Efectivo' },
+    { NroGuia: 'G-DEMO-2', NroGuiaRef: 'VT-9402', Importe: 158000, ' Cobrado ': '-', FormaPago: 'Transferencia' },
+    { NroGuia: 'G-DEMO-3', NroGuiaRef: 'VT-9403', Importe: 99000, ' Cobrado ': 99000, FormaPago: 'POS' },
+    { NroGuia: 'G-DEMO-4', NroGuiaRef: 'VT-9404', Importe: 99000, ' Cobrado ': '', FormaPago: 'Efectivo' },
+  ])
+  const entregas = filas.map(f => ({ nro_guia_pap: f.nroGuia, n_referencia: f.nroGuiaRef, importe: f.importe, rendido: false }))
+  const { marcarRendido } = conciliarRendicion(filas, entregas)
+  const cobro = Object.fromEntries(marcarRendido.map(m => [m.nro_guia_pap, cobroEfectivoDeRendicion(m)]))
+  ok(cobro['G-DEMO-1'] === 158000, 'efectivo: guarda lo cobrado (puede ser doble cobro)')
+  ok(cobro['G-DEMO-2'] === 0, 'transferencia: PaP no cobró → 0 (no fue doble cobro)')
+  ok(cobro['G-DEMO-3'] === null, 'forma de pago desconocida: no se afirma nada')
+  ok(cobro['G-DEMO-4'] === null, 'efectivo sin monto: no se afirma nada')
+  ok(cobroEfectivoDeRendicion(null) === null, 'sin dato no rompe')
 }
 
 console.log(fallas ? `\n✗ ${fallas} falla(s)` : '\n✓ la plata cobrada está protegida')

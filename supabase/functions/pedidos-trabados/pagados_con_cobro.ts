@@ -29,13 +29,42 @@ export interface FilaPagadoCobro {
   pagadoEn?: string | null;
   /** 02-12: marcado "no fue doble cobro" en devoluciones_cliente → no se avisa. */
   descartado?: boolean;
+  /** 18-12: de quién es la plata vigente (entregas.fuente_plata). Solo 'rendicion_lucero' es la rendición real de Lucero. */
+  fuentePlata?: string | null;
+  /** 18-12: lo que depositó el courier según esa fuente (entregas.neto_depositado). */
+  neto?: number | null;
+  /** 18-12: flete descontado (entregas.costo_envio), para el pago parcial. */
+  costoEnvio?: number | null;
+  /** 18-12: PaP, lo que el archivo de rendición dice que cobró en efectivo (entregas.cobro_efectivo_rendicion). */
+  cobroEfectivo?: number | null;
 }
 
 /** 02-12: qué hacer con un pagado que figura cobrado. Misma regla que la vista devoluciones_doble_cobro (columna accion). */
-export type AccionCobrado = "devolver" | "pedir_cobrado_0" | "verificar";
+export type AccionCobrado = "devolver" | "no_doble_cobro" | "pedir_cobrado_0" | "verificar";
 const diaPY = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Asuncion" }).format(new Date(iso));
-export function accionCobrado(f: Pick<FilaPagadoCobro, "rendido" | "pagadoEn" | "fechaEntrega">): AccionCobrado {
-  if (f.rendido) return "devolver";
+type DatosRendicion = Pick<FilaPagadoCobro, "rendido" | "courier" | "senal" | "saldo" | "fuentePlata" | "neto" | "costoEnvio" | "cobroEfectivo">;
+/**
+ * 18-12 (#1383, #1387): ¿qué dice la rendición REAL del courier? null = no hay (export de Lucero, gestión de PaP o nada).
+ * El export de seguimiento de Lucero repite el monto de la guía y calcula total − tarifa aunque no haya cobrado: no cuenta.
+ * Lucero: planilla de rendición (fuente_plata 'rendicion_lucero') con neto > 0 = cobró. PaP: archivo de rendición en efectivo.
+ * Pago parcial con saldo conocido: cobró de más solo si lo cobrado supera el saldo. Misma regla que la vista (rendicion_dice).
+ */
+export function rendicionDice(f: Partial<DatosRendicion>): "cobro" | "no_cobro" | null {
+  const parcial = f.senal === "parcial" && f.saldo != null;
+  if (f.courier === "lucero" && f.fuentePlata === "rendicion_lucero" && f.rendido && f.neto != null && Number.isFinite(Number(f.neto))) {
+    const neto = Number(f.neto);
+    return (parcial ? neto + (Number(f.costoEnvio) || 0) > Number(f.saldo) : neto > 0) ? "cobro" : "no_cobro";
+  }
+  if (f.courier === "pap" && f.cobroEfectivo != null && Number.isFinite(Number(f.cobroEfectivo))) {
+    const c = Number(f.cobroEfectivo);
+    return (parcial ? c > Number(f.saldo) : c > 0) ? "cobro" : "no_cobro";
+  }
+  return null;
+}
+export function accionCobrado(f: Partial<DatosRendicion> & Pick<FilaPagadoCobro, "pagadoEn" | "fechaEntrega">): AccionCobrado {
+  const dice = rendicionDice(f);
+  if (dice === "cobro") return "devolver";
+  if (dice === "no_cobro") return "no_doble_cobro";
   const fe = String(f.fechaEntrega ?? "").slice(0, 10);
   if (f.pagadoEn && /^\d{4}-\d{2}-\d{2}$/.test(fe) && !Number.isNaN(Date.parse(f.pagadoEn)) && diaPY(f.pagadoEn) >= fe) return "pedir_cobrado_0";
   return "verificar";
@@ -103,7 +132,8 @@ export function casoPagadoCobro(f: FilaPagadoCobro): CasoPagadoCobro | null {
   if (monto <= 0) return null;
   // Pago parcial: el saldo conocido se puede cobrar; solo se avisa si la guía supera el saldo.
   if (f.senal === "parcial" && f.saldo != null && monto <= f.saldo) return null;
-  if (f.categoria === "entregado") return f.descartado ? null : "cobrado";
+  // 18-12: la rendición real dice que no cobró → no hubo doble cobro, no se avisa (sale sola de la lista de Rendición).
+  if (f.categoria === "entregado") return f.descartado || accionCobrado(f) === "no_doble_cobro" ? null : "cobrado";
   if (f.categoria === "en_proceso") return "en_camino";
   return null;
 }
@@ -115,6 +145,10 @@ export interface EntregaCruda {
   n_referencia: string | null; venta_id: string | null; created_at: string | null; tienda: string | null;
   estado_pap?: string | null;
   rendido?: boolean | null;
+  fuente_plata?: string | null;
+  neto_depositado?: number | string | null;
+  costo_envio?: number | null;
+  cobro_efectivo_rendicion?: number | null;
 }
 export interface VentaCruda { id: string; n_referencia: string | null; pago_anticipado: boolean | null; deleted_at: string | null }
 export interface PedidoCrudo { nombre: string; tags: unknown; financiero: string | null; pagado_en?: string | null }
@@ -146,6 +180,10 @@ export function armarFilas(entregas: EntregaCruda[], ventas: VentaCruda[], pedid
       rendido: e.rendido ?? null,
       pagadoEn: p?.pagado_en ?? null,
       descartado: descartados.has(ref),
+      fuentePlata: e.fuente_plata ?? null,
+      neto: e.neto_depositado == null ? null : Number(e.neto_depositado),
+      costoEnvio: e.costo_envio ?? null,
+      cobroEfectivo: e.cobro_efectivo_rendicion ?? null,
     });
   }
   return filas;
@@ -190,7 +228,7 @@ export function textoCobrado(f: FilaPagadoCobro): string {
   }
   if (accion === "verificar") {
     return `💸 <b>Posible doble cobro</b> ${n}: pagó por transferencia y ${c}${guiaCorta} lo figura cobrado ${formatearGuaranies(monto)} ` +
-      `al entregar el ${fecha}, pero todavía no está rendido. Antes de devolver, confirmá con ${c} (o con el cliente) si de verdad cobró. ` +
+      `al entregar el ${fecha}, pero todavía no hay rendición de ${c} que confirme que cobró. Antes de devolver, confirmá con ${c} (o con el cliente) si de verdad cobró. ` +
       'Queda en Voltra OS → Rendición → "Devoluciones por doble cobro".';
   }
   const devolver = montoADevolver(f);

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   separarDevoluciones, totalDevolver, filaMarcarDevuelta, cambioDeshacer, esFaltaVista, nombreCourier,
-  accionDe, textoAccion, totalADevolverConfirmado, aVerificar, filaNoDobleCobro, devueltosDeMas, cambioDeMasResuelto,
+  accionDe, textoAccion, totalADevolverConfirmado, aVerificar, filaNoDobleCobro, devueltosDeMas, cambioDeMasResuelto, textoRendido,
 } from '../src/pages/rendicion/logicaDevoluciones.js'
 
 let n = 0, fallas = 0
@@ -38,8 +38,8 @@ caso('total pendiente = suma de monto_devolver (pago parcial ya descontado)', ()
 })
 
 caso('sin filas o null no rompe', () => {
-  assert.deepEqual(separarDevoluciones(null), { pendientes: [], devueltas: [] })
-  assert.deepEqual(separarDevoluciones([]), { pendientes: [], devueltas: [] })
+  assert.deepEqual(separarDevoluciones(null), { pendientes: [], devueltas: [], noFueron: [] })
+  assert.deepEqual(separarDevoluciones([]), { pendientes: [], devueltas: [], noFueron: [] })
 })
 
 caso('marcar devuelta: monto = monto_devolver, devuelto_en = ahora, nota vacía = null', () => {
@@ -116,4 +116,48 @@ if (fallas) process.exit(1)
   const c = cambioDeMasResuelto('', new Date('2026-12-02T12:00:00Z'), null)
   assert.deepEqual(c, { de_mas_resuelto: true, actualizado_en: '2026-12-02T12:00:00.000Z', actualizado_por: null })
   console.log('ok - 02-12: devuelto de más aparte, con "Resuelto"')
+}
+
+// 18-12: "Devolver" solo con la rendición real (Lucero: planilla con neto > 0; PaP: archivo de rendición en efectivo).
+// Los 8 casos del 18-12 con pedidos DEMO (mismas cifras, sin clientes reales); `accion` es lo que dio la vista nueva
+// ensayada contra la base. Lo que se prueba acá es qué hace la pantalla con cada acción.
+{
+  const filas = [
+    { ref: 'VT-9301', courier: 'lucero', fecha_entrega: '2026-12-10', rendido: true, fecha_rendido: '2026-12-17', cobrado: 158000, monto_devolver: 158000, devuelta: false, accion: 'devolver', rendicion_dice: 'cobro', fuente_plata: 'rendicion_lucero', neto_depositado: 118000 },
+    { ref: 'VT-9302', courier: 'lucero', fecha_entrega: '2026-12-11', rendido: true, fecha_rendido: '2026-12-17', cobrado: 158000, monto_devolver: 158000, devuelta: false, accion: 'devolver', rendicion_dice: 'cobro', fuente_plata: 'rendicion_lucero', neto_depositado: 133000 },
+    { ref: 'VT-9303', courier: 'lucero', fecha_entrega: '2026-12-01', rendido: true, fecha_rendido: '2026-12-15', cobrado: 129000, monto_devolver: 129000, devuelta: false, accion: 'no_doble_cobro', rendicion_dice: 'no_cobro', fuente_plata: 'rendicion_lucero', neto_depositado: -30000, nota: 'No fue doble cobro (automático): DEMO' },
+    { ref: 'VT-9304', courier: 'lucero', fecha_entrega: '2026-12-02', rendido: true, fecha_rendido: '2026-12-15', cobrado: 112000, monto_devolver: 112000, devuelta: false, accion: 'no_doble_cobro', rendicion_dice: 'no_cobro', fuente_plata: 'rendicion_lucero', neto_depositado: -35000 },
+    { ref: 'VT-9305', courier: 'lucero', fecha_entrega: '2026-12-14', rendido: true, fecha_rendido: '2026-12-18', cobrado: 198000, monto_devolver: 198000, devuelta: false, accion: 'verificar', rendicion_dice: null, fuente_plata: 'export_lucero', neto_depositado: 158000 },
+    { ref: 'VT-9306', courier: 'lucero', fecha_entrega: '2026-12-15', rendido: true, fecha_rendido: '2026-12-18', cobrado: 158000, monto_devolver: 158000, devuelta: false, accion: 'pedir_cobrado_0', rendicion_dice: null, fuente_plata: 'export_lucero', neto_depositado: 123000 },
+    { ref: 'VT-9307', courier: 'lucero', fecha_entrega: '2026-12-16', rendido: false, cobrado: 112000, monto_devolver: 112000, devuelta: false, accion: 'pedir_cobrado_0', rendicion_dice: null, fuente_plata: 'export_lucero', neto_depositado: null },
+    { ref: 'VT-9308', courier: 'pap', fecha_entrega: '2026-12-12', rendido: false, cobrado: 158000, monto_devolver: 158000, devuelta: false, accion: 'verificar', rendicion_dice: null, fuente_plata: 'excel_pap', neto_depositado: null },
+  ]
+  const { pendientes, noFueron } = separarDevoluciones(filas)
+  // Los "no fue doble cobro" salen solos de pendientes y van aparte, con su nota.
+  assert.deepEqual(noFueron.map(f => f.ref), ['VT-9303', 'VT-9304'])
+  assert.ok(!pendientes.some(f => f.accion === 'no_doble_cobro'))
+  // Solo 2 a devolver: ₲316.000; los otros 4 a verificar / pedir guía en ₲0.
+  assert.equal(totalADevolverConfirmado(pendientes), 316000)
+  assert.deepEqual(pendientes.filter(f => accionDe(f) === 'devolver').map(f => f.ref), ['VT-9301', 'VT-9302'])
+  assert.deepEqual(aVerificar(pendientes).map(f => f.ref).sort(), ['VT-9305', 'VT-9306', 'VT-9307', 'VT-9308'])
+  assert.match(textoAccion(filas[0]), /rendición del courier confirma/)
+  assert.match(textoAccion(filas[4]), /Verificar/)
+  assert.match(textoAccion(filas[2]), /No fue doble cobro/)
+  // Acción desconocida: nunca "Devolver".
+  assert.doesNotMatch(textoAccion({ accion: 'algo_nuevo' }), /^Devolver/)
+  // "Rendido" del export no se muestra como rendición confirmada.
+  assert.equal(textoRendido(filas[0]), 'Sí (17/12)')
+  assert.equal(textoRendido(filas[4]), 'Sin rendición real (18/12)')
+  assert.equal(textoRendido(filas[6]), 'No')
+  assert.equal(textoRendido({ rendido: true, fecha_rendido: '2026-11-10' }), 'Sí (10/11)') // vista vieja
+  // La migración: Devolver solo con rendición real, export nunca confirma, columna de PaP, y cómo volver atrás.
+  const sql = readFileSync(new URL('../supabase/migrations/20261218000001_doble_cobro_plata_real.sql', import.meta.url), 'utf8')
+  assert.match(sql, /s\.fuente_plata = 'rendicion_lucero'/)
+  assert.match(sql, /s\.neto_depositado > 0/)
+  assert.match(sql, /cobro_efectivo_rendicion > 0/)
+  assert.match(sql, /when m\.rendicion_dice = 'cobro' then 'devolver'/)
+  assert.doesNotMatch(sql, /when coalesce\(m\.rendido, false\) then 'devolver'/)
+  assert.match(sql, /VOLVER ATRÁS/)
+  assert.doesNotMatch(sql, /begin;|rollback;/i)
+  console.log('ok - 18-12: devolver solo con la rendición real; los 8 casos')
 }

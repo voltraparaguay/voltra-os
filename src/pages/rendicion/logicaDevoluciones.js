@@ -6,11 +6,13 @@
 export function separarDevoluciones(filas) {
   const lista = Array.isArray(filas) ? filas : []
   const porFecha = (a, b) => String(a.fecha_entrega ?? '').localeCompare(String(b.fecha_entrega ?? '')) || String(a.ref).localeCompare(String(b.ref))
-  const pendientes = lista.filter(f => !f.devuelta && Number(f.monto_devolver) > 0).sort(porFecha)
+  // 18-12: 'no_doble_cobro' = la rendición real del courier dice que no cobró: sale sola de pendientes (va en noFueron).
+  const pendientes = lista.filter(f => !f.devuelta && Number(f.monto_devolver) > 0 && f.accion !== 'no_doble_cobro').sort(porFecha)
+  const noFueron = lista.filter(f => !f.devuelta && f.accion === 'no_doble_cobro').sort(porFecha)
   // 02-12: los "devueltos de más" van en su propia sección (devueltosDeMas), no en "Ya devueltas".
   const devueltas = lista.filter(f => f.devuelta && f.accion !== 'devuelto_de_mas')
     .sort((a, b) => String(b.devuelto_en ?? '').localeCompare(String(a.devuelto_en ?? '')))
-  return { pendientes, devueltas }
+  return { pendientes, devueltas, noFueron }
 }
 
 /** Suma de lo que hay que devolver (o de lo ya devuelto). */
@@ -46,10 +48,21 @@ export const nombreCourier = (c) => (c === 'pap' ? 'PaP' : c === 'lucero' ? 'Luc
 // 02-12: qué hacer con cada pendiente (columna `accion` de la vista). Sin la columna (migración vieja) = devolver.
 export const accionDe = (f) => f?.accion || 'devolver'
 export const textoAccion = (f) => ({
-  devolver: 'Devolver (el courier rindió la plata)',
+  devolver: 'Devolver (la rendición del courier confirma que cobró)',
   pedir_cobrado_0: 'Pedir al courier la guía en ₲0 (transfirió al recibir)',
-  verificar: 'Verificar con el courier antes de devolver (sin rendir)',
-}[accionDe(f)] || 'Devolver')
+  verificar: 'Verificar con el courier antes de devolver (sin rendición que confirme el cobro)',
+  no_doble_cobro: 'No fue doble cobro (la rendición dice que no cobró)',
+}[accionDe(f)] || 'Verificar con el courier antes de devolver')
+
+// 18-12: "Rendido" del export de Lucero o del reporte de gestión de PaP no prueba que el courier cobró; solo la rendición real.
+export function textoRendido(f) {
+  if (!f?.rendido) return 'No'
+  const fecha = f.fecha_rendido ? ` (${String(f.fecha_rendido).slice(8, 10)}/${String(f.fecha_rendido).slice(5, 7)})` : ''
+  if (f.rendicion_dice === 'cobro' || f.rendicion_dice === 'no_cobro') return `Sí${fecha}`
+  // Vista vieja (sin la columna): como antes.
+  if (!('rendicion_dice' in f)) return `Sí${fecha}`
+  return `Sin rendición real${fecha}`
+}
 
 /** Solo lo que hay que devolver de verdad (accion 'devolver'); lo demás es a verificar. */
 export const totalADevolverConfirmado = (filas) => totalDevolver((Array.isArray(filas) ? filas : []).filter(f => accionDe(f) === 'devolver'))

@@ -5,7 +5,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useToast } from '../../lib/toast'
 import { AlertTriangle, CheckCircle } from 'lucide-react'
-import { separarDevoluciones, totalDevolver, filaMarcarDevuelta, cambioDeshacer, esFaltaVista, nombreCourier, accionDe, textoAccion, totalADevolverConfirmado, aVerificar, filaNoDobleCobro, devueltosDeMas, cambioDeMasResuelto } from './logicaDevoluciones.js'
+import { separarDevoluciones, totalDevolver, filaMarcarDevuelta, cambioDeshacer, esFaltaVista, nombreCourier, accionDe, textoAccion, totalADevolverConfirmado, aVerificar, filaNoDobleCobro, devueltosDeMas, cambioDeMasResuelto, textoRendido } from './logicaDevoluciones.js'
 
 const formatGs = (n) => Math.round(n || 0).toLocaleString('es-PY') + ' Gs.'
 const fechaCorta = (d) => {
@@ -109,9 +109,9 @@ export default function DevolucionesDobleCobro({ className = '' }) {
     )
   }
 
-  const { pendientes, devueltas } = separarDevoluciones(filas)
+  const { pendientes, devueltas, noFueron } = separarDevoluciones(filas)
   const deMas = devueltosDeMas(filas)
-  if (!pendientes.length && !devueltas.length && !deMas.length) return null
+  if (!pendientes.length && !devueltas.length && !deMas.length && !noFueron.length) return null
   const total = totalADevolverConfirmado(pendientes)
   const verificar = aVerificar(pendientes)
 
@@ -127,9 +127,10 @@ export default function DevolucionesDobleCobro({ className = '' }) {
         </div>
       </div>
       <p style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.5 }}>
-        El cliente pagó por transferencia y la guía del courier figura cobrada. Solo es doble cobro seguro cuando el courier ya rindió esa plata
-        ("Devolver"). Sin rendir, su planilla puede repetir el monto de la guía aunque no haya cobrado: verificá o pedí la guía en ₲0, y si no
-        hubo doble cobro marcalo con "No fue doble cobro".
+        El cliente pagó por transferencia y la guía del courier figura cobrada. Solo es doble cobro seguro cuando la rendición real del courier
+        muestra que cobró ("Devolver"): Lucero, la planilla de rendición con depósito mayor a ₲0; PaP, el archivo de rendición en efectivo.
+        El export de seguimiento de Lucero y el reporte de gestión de PaP repiten el monto de la guía aunque no haya cobrado: con eso solo,
+        verificá o pedí la guía en ₲0. Si la rendición dice que no cobró, el pedido sale solo de la lista.
       </p>
 
       {pendientes.length > 0 && (
@@ -148,7 +149,7 @@ export default function DevolucionesDobleCobro({ className = '' }) {
                   <td style={{ ...td, fontWeight: 700 }}>{f.pedido}</td>
                   <td style={td}>{nombreCourier(f.courier)}</td>
                   <td style={td}>{fechaCorta(f.fecha_entrega)}</td>
-                  <td style={td}>{f.rendido ? `Sí${f.fecha_rendido ? ` (${fechaCorta(f.fecha_rendido)})` : ''}` : 'No'}</td>
+                  <td style={td}>{textoRendido(f)}</td>
                   <td style={{ ...td, textAlign: 'right' }}>{formatGs(f.cobrado)}</td>
                   <td style={{ ...td, textAlign: 'right', fontWeight: 700, color: 'var(--red)' }}>
                     {formatGs(f.monto_devolver)}
@@ -206,6 +207,28 @@ export default function DevolucionesDobleCobro({ className = '' }) {
             </tbody>
           </table>
         </div>
+      )}
+
+      {noFueron.length > 0 && (
+        <details style={{ marginTop: 10 }}>
+          <summary style={{ fontSize: 11, color: 'var(--text-muted)', cursor: 'pointer' }}>
+            Salieron solos: no fue doble cobro · {noFueron.length}
+          </summary>
+          <div style={{ overflowX: 'auto', marginTop: 6 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <tbody>
+                {noFueron.map(f => (
+                  <tr key={f.ref} style={{ borderBottom: '1px solid var(--border)' }}>
+                    <td style={{ ...td, fontWeight: 700 }}>{f.pedido}</td>
+                    <td style={td}>{nombreCourier(f.courier)}</td>
+                    <td style={{ ...td, textAlign: 'right' }}>guía {formatGs(f.cobrado)}</td>
+                    <td style={{ ...td, color: 'var(--text-muted)', whiteSpace: 'normal' }}>{f.nota || textoAccion(f)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
       )}
 
       {devueltas.length > 0 && (

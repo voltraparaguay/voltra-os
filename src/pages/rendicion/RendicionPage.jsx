@@ -6,7 +6,7 @@ import { diasEntre } from '../../lib/exportLucero'
 import { sanearEntrega } from '../../lib/estadosPaP'
 import { fetchAll } from '../../lib/fetchAll'
 import { useToast } from '../../lib/toast'
-import { parsearFilasRendicion, conciliarRendicion, combinarArchivosRendicion, esArchivoRendicion } from '../../lib/conciliacionRendicion'
+import { parsearFilasRendicion, conciliarRendicion, combinarArchivosRendicion, esArchivoRendicion, cobroEfectivoDeRendicion } from '../../lib/conciliacionRendicion'
 import { esRendicionLucero, parsearRendicionLucero, rendicionLuceroAEntregas, resumenRendicionLucero, categoriaLucero, FUENTES, conFuente, lotesUniformes, idEventoRendicion, conservarFechaEntrega, corregirFechaLote, fechaDesdeNombreArchivo, guiaLucero } from '../../lib/rendicionLucero'
 import { soloColumnasEntregas } from '../../lib/estadosPaP'
 import { Truck, Clock, AlertTriangle, TrendingUp, CheckCircle, Wallet, CalendarClock, Upload, FileCheck } from 'lucide-react'
@@ -475,14 +475,18 @@ export default function RendicionPage() {
     const fechaPorGuia = {}
     for (const h of historico) fechaPorGuia[String(h.nro_guia_pap)] = h.fecha_entrega
 
-    const updates = conciliacion.marcarRendido.map(m => {
+    // 18-12: también se guarda qué cobró PaP en efectivo según el archivo (cobro_efectivo_rendicion): la lista de doble
+    // cobro solo dice "Devolver" con eso. Si la columna todavía no existe (migración sin aplicar), se guarda como antes.
+    const guardar = (conCobro) => Promise.all(conciliacion.marcarRendido.map(m => {
       const fEnt = fechaPorGuia[String(m.nro_guia_pap)] ? new Date(fechaPorGuia[String(m.nro_guia_pap)]) : null
       const dias = fEnt ? Math.max(0, Math.round((tDeposito - fEnt.getTime()) / 86400000)) : null
+      const cobro = conCobro ? cobroEfectivoDeRendicion(m) : null
       return supabase.from('entregas')
-        .update({ rendido: true, fecha_rendido: deposito, dias_rendicion: dias })
+        .update({ rendido: true, fecha_rendido: deposito, dias_rendicion: dias, ...(cobro != null ? { cobro_efectivo_rendicion: cobro } : {}) })
         .eq('nro_guia_pap', m.nro_guia_pap)
-    })
-    const results = await Promise.all(updates)
+    }))
+    let results = await guardar(true)
+    if (results.some(r => /cobro_efectivo_rendicion/.test(String(r.error?.message ?? '')))) results = await guardar(false)
     const ok = results.filter(r => !r.error).length
     const fallaron = results.filter(r => r.error)
     if (ok > 0) {

@@ -48,6 +48,16 @@ export function esArchivoRendicion(rows) {
   return tieneGuia && tieneCobro
 }
 
+// 18-12: lo que el archivo de RENDICIÓN dice que PaP cobró en efectivo al cliente, para entregas.cobro_efectivo_rendicion
+// (la lista de doble cobro solo dice "Devolver" con esto > 0). Transferencia = 0 (PaP no cobró); efectivo = lo cobrado;
+// forma desconocida o efectivo sin monto = null (no se afirma nada). `m` = un elemento de conciliarRendicion().marcarRendido.
+export function cobroEfectivoDeRendicion(m) {
+  const forma = m?.formaPago
+  if (esTransferencia(forma)) return 0
+  if (esEfectivo(forma)) return m.cobrado == null ? null : Math.max(0, Math.round(Number(m.cobrado) || 0))
+  return null
+}
+
 export function parsearFilasRendicion(rows) {
   const out = []
   for (const rRaw of (rows || [])) {
