@@ -34,13 +34,26 @@ export function plazoPorCiudad(ciudad: unknown): string | null {
 const diaLocal = (d: Date) => new Date(d.getTime() - 3 * 3_600_000);
 const finde = (d: Date) => d.getUTCDay() === 0 || d.getUTCDay() === 6;
 const aFecha = (d: Date) => d.toISOString().slice(0, 10);
+// Cierres de despacho (Enrique no está: no sale nada al courier ni hay retiro en la oficina). Enrique, 21-12: "HASTA
+// MAÑANA NOMAS TRABAJO ESTE 2026 DESPUES VUELVO 1 DE ENERO Y DEL 23 AL 29 DE ENERO Y DEL 11 AL 21 DE FEBRERO NO VOY A
+// ESTAR". Fechas de Asunción, ambas incluidas. El último día antes de cada cierre el corte es a las 12:30 (CORTE_ESPECIAL).
+export const CIERRES: { desde: string; hasta: string }[] = [
+  { desde: "2026-12-23", hasta: "2027-01-01" },
+  { desde: "2027-01-23", hasta: "2027-01-29" },
+  { desde: "2027-02-11", hasta: "2027-02-21" },
+];
+/** Corte distinto del de siempre (HORA_CORTE) para un día puntual, en horas de Asunción. */
+export const CORTE_ESPECIAL: Record<string, number> = { "2026-12-21": 12.5, "2026-12-22": 12.5, "2027-01-22": 12.5, "2027-02-10": 12.5 };
+export const FERIADOS = new Set(["2026-12-25", "2027-01-01"]);
+const enCierre = (fecha: string) => CIERRES.some((c) => fecha >= c.desde && fecha <= c.hasta);
+const sinEntregas = (d: Date) => finde(d) || FERIADOS.has(aFecha(d));
 const DIA_MS = 86_400_000;
 function sumarHabiles(d: Date, n: number): Date {
   const r = new Date(d.getTime());
   let k = n;
   while (k > 0) {
     r.setUTCDate(r.getUTCDate() + 1);
-    if (!finde(r)) k--;
+    if (!sinEntregas(r)) k--;
   }
   return r;
 }
@@ -56,11 +69,25 @@ export const HORA_CORTE = 15;
  */
 export function diaDespacho(ahora: Date): Date {
   const d = diaLocal(ahora);
-  const tarde = d.getUTCHours() >= HORA_CORTE;
+  const corte = CORTE_ESPECIAL[aFecha(d)] ?? HORA_CORTE;
+  const tarde = d.getUTCHours() + d.getUTCMinutes() / 60 >= corte;
   d.setUTCHours(12, 0, 0, 0);
   if (tarde) d.setUTCDate(d.getUTCDate() + 1);
-  while (finde(d)) d.setUTCDate(d.getUTCDate() + 1);
+  while (sinEntregas(d) || enCierre(aFecha(d))) d.setUTCDate(d.getUTCDate() + 1);
   return d;
+}
+
+/**
+ * 21-12: si por un cierre (Enrique no está) lo que se pida ahora no sale en el próximo día hábil normal, el día en que
+ * vuelve a salir ("2027-01-04"); si no, null. Con el corte de siempre, un viernes a la tarde no cuenta como cierre.
+ */
+export function cierreDespacho(ahora: Date): string | null {
+  const d = diaLocal(ahora);
+  d.setUTCHours(12, 0, 0, 0);
+  const desp = aFecha(diaDespacho(ahora));
+  // Hay cierre solo si entre hoy y el próximo despacho cae un día de cierre (no un fin de semana o el corte de la tarde).
+  for (; aFecha(d) < desp; d.setUTCDate(d.getUTCDate() + 1)) if (enCierre(aFecha(d))) return desp;
+  return null;
 }
 
 /**
@@ -326,11 +353,11 @@ export function cargarTarifasCourier(sb: ClienteTarifas, ahoraMs = Date.now()): 
         Promise.all([
           sb.from("tarifas_courier_vigente").select("courier,ciudad,ciudad_nombre,alias,zona,precio,tiempo,dias_min,dias_max,aplica_cobranza,tiene_agencia"),
           sb.from("tasa_entrega_courier").select("courier,tasa_usada,pocos_datos,resueltos"),
-          sb.from("config_wa").select("clave,valor"), // 26-10: interruptor plazo_courier.pap_3a7
+          sb.from("config_wa").select("clave,pap_3a7:valor->pap_3a7"), // 26-10: interruptor plazo_courier.pap_3a7 (16-12: solo ese campo, no toda la config)
         ]),
         vence,
       ]);
-      const pc = ((c.data ?? []) as { clave?: string; valor?: { pap_3a7?: unknown } }[]).find((x) => x.clave === "plazo_courier")?.valor;
+      const pc = ((c.data ?? []) as { clave?: string; pap_3a7?: unknown }[]).find((x) => x.clave === "plazo_courier");
       if (!c.error) fijarPlazoPap(pc?.pap_3a7 !== false);
       if (f.error) throw new Error(`tarifas_courier_vigente: ${f.error.message}`);
       if (t.error) throw new Error(`tasa_entrega_courier: ${t.error.message}`);
@@ -629,7 +656,14 @@ export function lineaPlazosHoy(ahora: Date): string {
     `Otras ciudades de Central: ${diaEntregaDe(rangoBase("Central"), ahora).texto}`,
     restoDelPais(ahora),
   ];
-  return `PLAZOS DESDE HOY (ya calculados con el día y la hora de ahora y el courier de cada ciudad; decí exactamente esto, sin agregar horas): ${partes.join(". ")}.`;
+  // 21-12: en un cierre, lo primero que lee el vendedor: no hay despacho ni retiro hasta el día que vuelve.
+  const vuelve = cierreDespacho(ahora);
+  const cierre = vuelve
+    ? `CIERRE DE DESPACHOS: Enrique no está. No sale ningún pedido ni hay retiro en la oficina hasta el ${nombreDia(vuelve)}. ` +
+      `Todo lo que se pida ahora sale el ${nombreDia(vuelve)} y el retiro en la oficina se coordina desde ese día (esto manda ` +
+      `sobre cualquier regla de "retiro hoy"). No prometas nada antes. `
+    : "";
+  return `${cierre}PLAZOS DESDE HOY (ya calculados con el día y la hora de ahora y el courier de cada ciudad; decí exactamente esto, sin agregar horas): ${partes.join(". ")}.`;
 }
 
 /**

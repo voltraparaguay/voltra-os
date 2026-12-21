@@ -339,7 +339,7 @@ Deno.test("26-10 cargarTarifasCourier lee el interruptor de config_wa", async ()
       return {
         select(_c: string) {
           const data = tabla === "tarifas_courier_vigente" ? FILAS : tabla === "tasa_entrega_courier" ? TASAS
-            : [{ clave: "plazo_courier", valor: { pap_3a7: false } }];
+            : [{ clave: "plazo_courier", pap_3a7: false }];
           return Promise.resolve({ data, error: null });
         },
       };

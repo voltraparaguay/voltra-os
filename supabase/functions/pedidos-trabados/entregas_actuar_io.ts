@@ -5,6 +5,7 @@ import { avisar } from "../_shared/telegram.ts";
 import { avisoParaCourier, datosCourierDesdeRaw } from "../_shared/texto_courier.ts";
 import { couriersPorCiudad, leerPedidosParados } from "../resumen-diario/io.ts";
 import { tomarCandado } from "./io.ts";
+import { hoyEnCierre } from "../_shared/cierre_despacho.ts";
 import {
   avisarParadosDiario, avisarRendicionAtrasada, PEDIDO_REINTENTO, pedidoDeRef, CFG_REPROGRAMAR_APAGADA, claveEnvioReprogramar, configReprogramar, type DepsActuar,
   type FilaActuar, type FilaRendicion, HORA_PARADOS, horaPy, PLANTILLA_REPROGRAMAR, procesarEntregasActuar, type ResultadoReprogramar,
@@ -101,6 +102,8 @@ export async function entregasParaActuar(ahora: Date, simular: boolean) {
   const h = horaPy(ahora);
   const parados = await (async () => {
     if (h < HORA_PARADOS.desde || h >= HORA_PARADOS.hasta) return { resultado: "fuera_de_hora", n: 0 };
+    // 21-12: en un cierre (Enrique no está) todo lo confirmado queda sin despachar a propósito: no se avisa.
+    if (hoyEnCierre(ahora)) return { resultado: "cierre", n: 0 };
     const ps = await leerPedidosParados();
     const cpc = ps.length ? await couriersPorCiudad(ps.map((p) => p.ciudad ?? "")).catch(() => ({})) : {};
     return await avisarParadosDiario(ps, ahora, cpc, depsReales, simular);

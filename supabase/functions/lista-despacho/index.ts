@@ -8,6 +8,8 @@ import { avisar } from "../_shared/telegram.ts";
 import { type PedidoLista, textoDecisionComprobante, textoLista } from "./logica.ts";
 // 05-11: la carga vive en carga.ts (la usa también seguimiento-chat/pedidos_48h: mismo motivo que la lista).
 import { cargarListaDespacho } from "./carga.ts";
+// 21-12: días sin despacho (Enrique no está; calendario CIERRES de plazo_zona, el mismo del vendedor).
+import { hoySinDespacho, proximoDespacho } from "../_shared/cierre_despacho.ts";
 
 async function activa(): Promise<boolean> {
   const { data } = await db().from("config").select("valor").eq("clave", "lista_despacho").maybeSingle();
@@ -20,6 +22,9 @@ Deno.serve(conServiceRole(async (req: Request) => {
     const prueba = b.prueba === true;
     if (!prueba && !(await activa())) return Response.json({ ok: true, omitido: "apagada" });
     const ahora = new Date();
+    // 21-12: en un cierre o feriado no sale nada al courier → no se manda la lista. Lo confirmado se acumula (la carga mira
+    // 30 días hacia atrás) y sale entero en la lista del día que vuelve el despacho (ej. lun 04-01).
+    if (!prueba && hoySinDespacho(ahora)) return Response.json({ ok: true, omitido: "cierre", vuelve: proximoDespacho(ahora) });
     const { lista } = await cargarListaDespacho(ahora);
     const texto = textoLista(lista, ahora, prueba);
     const resumen = { despachar: [...lista.porCourier.values()].reduce((s, l) => s + l.length, 0), retiros: lista.retiros.length, no_despachar: lista.noDespachar.length, sin_confirmar: lista.sinConfirmar };

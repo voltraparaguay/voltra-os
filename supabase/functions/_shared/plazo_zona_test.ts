@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { esFinDeSemana, inicioDespacho, plazoPorCiudad } from "./plazo_zona.ts";
+import { cierreDespacho, diaDespacho, diaEntrega, esFinDeSemana, inicioDespacho, lineaPlazosHoy, plazoPorCiudad } from "./plazo_zona.ts";
 
 Deno.test("plazoPorCiudad: CDE, Asunción, Central y resto", () => {
   assertEquals(plazoPorCiudad("Ciudad del Este"), "hoy mismo o en 24 h");
@@ -322,4 +322,42 @@ Deno.test("13-10 leerEntregaProgramada: REST (note_attributes) y GraphQL (custom
   assertEquals(leerEntregaProgramada({ note_attributes: [{ name: "entrega_programada", value: "2026-02-30" }] }), null);
   assertEquals(leerEntregaProgramada({ note_attributes: [{ name: "entrega_programada", value: "viernes" }] }), null);
   assertEquals([leerEntregaProgramada(null), leerEntregaProgramada({})], [null, null]);
+});
+
+Deno.test("21-12 cierre de fin de año: corte 12:30 el lun 21, sin despacho 22-25, feriados 25-12 y 01-01", () => {
+  const f = (iso: string) => diaDespacho(new Date(iso)).toISOString().slice(0, 10);
+  assertEquals(f("2026-12-21T15:29:00Z"), "2026-12-21"); // 12:29 sale hoy
+  assertEquals(f("2026-12-21T15:30:00Z"), "2026-12-22"); // 12:30 ya no: sale el martes 22
+  assertEquals(f("2026-12-23T13:00:00Z"), "2027-01-04");
+  assertEquals(f("2026-12-28T13:00:00Z"), "2027-01-04"); // 21-12: cierre hasta el 01-01
+  assertEquals(f("2027-01-04T18:00:00Z"), "2027-01-05"); // corte de siempre (15:00)
+  assertEquals(f("2026-12-14T16:00:00Z"), "2026-12-14"); // otro lunes: 13:00 sale igual
+  // Despacho lun 21, Asunción 1 a 2 hábiles: mar 22 y mié 23; el 25 (feriado) no cuenta como día de entrega.
+  const d = diaEntrega("Asunción", new Date("2026-12-21T13:00:00Z"));
+  assertEquals([d.desde, d.hasta], ["2026-12-22", "2026-12-23"]);
+  const i = diaEntrega("Encarnación", new Date("2027-01-04T13:00:00Z"));
+  assertEquals(i.hasta > "2027-01-01", true);
+});
+
+Deno.test("21-12 calendario de Enrique: último despacho mar 22 12:30 → lun 04-01; vie 22-01 12:30 → lun 01-02; mié 10-02 12:30 → lun 22-02", () => {
+  const f = (iso: string) => diaDespacho(new Date(iso)).toISOString().slice(0, 10);
+  const c = (iso: string) => cierreDespacho(new Date(iso));
+  assertEquals(f("2026-12-22T15:29:00Z"), "2026-12-22");
+  assertEquals(c("2026-12-22T15:29:00Z"), null);
+  assertEquals(f("2026-12-22T15:30:00Z"), "2027-01-04");
+  assertEquals(c("2026-12-22T15:30:00Z"), "2027-01-04");
+  assertEquals(c("2026-12-30T13:00:00Z"), "2027-01-04");
+  assertEquals(c("2027-01-04T13:00:00Z"), null); // volvió
+  assertEquals(f("2027-01-22T15:00:00Z"), "2027-01-22");
+  assertEquals(f("2027-01-22T15:31:00Z"), "2027-02-01");
+  assertEquals(c("2027-01-26T13:00:00Z"), "2027-02-01");
+  assertEquals(f("2027-02-10T15:31:00Z"), "2027-02-22");
+  assertEquals(c("2027-02-15T13:00:00Z"), "2027-02-22");
+  assertEquals(c("2027-02-05T19:00:00Z"), null); // viernes 16:00 normal: sale el lunes, no es cierre
+  assertEquals(c("2026-12-21T21:00:00Z"), null); // lun 21 18:00: sale mañana martes, no es cierre
+  assertEquals(f("2027-02-05T19:00:00Z"), "2027-02-08");
+  const l = lineaPlazosHoy(new Date("2026-12-23T13:00:00Z"));
+  assert(l.startsWith("CIERRE DE DESPACHOS"), l);
+  assert(l.includes("lunes 04/01"), l);
+  assert(!lineaPlazosHoy(new Date("2027-01-05T13:00:00Z")).includes("CIERRE"));
 });
